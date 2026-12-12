@@ -47,7 +47,10 @@ fetch() {
         echo "$repo is already beside this package"
         return
     fi
-    git clone --quiet "https://github.com/mcpplibs/$repo.git" "$at"
+    # The openkal family is at openkal-org; the other repositories this clones stay at mcpplibs.
+    local org=mcpplibs
+    case "$repo" in openkal|openkal-*) org=openkal-org ;; esac
+    git clone --quiet "https://github.com/$org/$repo.git" "$at"
     if git -C "$at" rev-parse --verify --quiet "origin/$branch" > /dev/null; then
         git -C "$at" checkout --quiet "origin/$branch"
         echo "$repo is at $branch $(git -C "$at" rev-parse --short HEAD)"
@@ -107,7 +110,14 @@ satisfies() {   # satisfies <required> <actual> --- caret, for 0.x and above
 
 in_step() {   # in_step <package> <tree>
     local pkg="$1" tree="$2"
-    local want actual
+    local want actual branch
+    # A dependency named by its branch (`{ git = ..., branch = "..." }', while the line it needs
+    # is unreleased) is in step with the tree checked out from that branch by construction.
+    branch="$(sed -n "s/^$pkg *= *{.*git *= *\"[^\"]*\".*branch *= *\"\([^\"]*\)\".*/\1/p" "$here/mcpp.toml" | head -1)"
+    if [ -n "$branch" ]; then
+        echo "$pkg: this package names its branch $branch, and the tree is from it"
+        return
+    fi
     # A requirement is a caret range, written `^0.24.0' or as the bare
     # `0.24.0'; `satisfies' reads either the same way.
     want="$(sed -n "s/^$pkg *= *\"^\{0,1\}\([0-9.]*\)\".*/\1/p;
