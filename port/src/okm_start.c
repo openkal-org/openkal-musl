@@ -148,30 +148,43 @@ static char* dup_counted(const char* s, size_t n)
 /* The arguments and the named values are taken from openkal rather than from
  * the stack the program started on. It is the same information; the difference
  * is that every environment supplies it this way and only one supplies it the
- * other way. */
+ * other way.
+ *
+ * EACH VECTOR IS ONE ALLOCATION FOR ITS STRINGS (0.31.0). Each string was its
+ * own, and an environment whose allocation is a mapping of whole pages gave a
+ * program started with two thousand arguments two thousand mappings: on the
+ * System V kernel the copy ended for want of memory before `main'. The lengths
+ * are measured first and the strings written into one block. */
 static void okm_take_args(void)
 {
 	/* EACH VALUE IS COPIED, AND THE LENGTH REPORTED IS THE VALUE'S OWN. It
 	 * was answered with a pointer into the implementation's storage, which is
 	 * meaningful only while the implementation shares this address space --- and
 	 * this library is precisely the consumer that must not depend on which way
-	 * it was reached. A capacity of zero asks for the length; asking twice is
-	 * cheaper than a buffer that might be too small. */
+	 * it was reached. A capacity of zero asks for the length. */
 	/* What a first taking copied stays allocated, and its vector: a
 	 * constructor may hold a pointer to either (`__progname' is one). */
-	const kal_uintptr argc = kal_env_arg_count();
+	kal_uintptr argc = kal_env_arg_count();
 	if (argc > (kal_uintptr)INT_MAX - 1) okm_no_memory_for("arguments");
-	char** v = kal_alloc((argc + 1) * sizeof(char*), _Alignof(char*));
-	if (!v) okm_no_memory_for("arguments");
-	int n = 0;
+	kal_uintptr total = 0;
 	for (kal_uintptr i = 0; i < argc; i++) {
 		const kal_intptr len = kal_env_arg(i, 0, 0);
-		if (len < 0) break;
-		char* p = kal_alloc((kal_uintptr)len + 1, 1);
-		if (!p) okm_no_memory_for("arguments");
-		if (kal_env_arg(i, p, (kal_uintptr)len) != len) { kal_free(p, (kal_uintptr)len + 1, 1); break; }
-		p[len] = 0;
-		v[n++] = p;
+		if (len < 0) { argc = i; break; }
+		if (total + (kal_uintptr)len + 1 < total) okm_no_memory_for("arguments");
+		total += (kal_uintptr)len + 1;
+	}
+	char** v = kal_alloc((argc + 1) * sizeof(char*), _Alignof(char*));
+	char* block = total ? kal_alloc(total, 1) : 0;
+	if (!v || (total && !block)) okm_no_memory_for("arguments");
+	int n = 0;
+	char* at = block;
+	for (kal_uintptr i = 0; i < argc; i++) {
+		const kal_intptr len = kal_env_arg(i, 0, 0);
+		if (len < 0 || (kal_uintptr)(at - block) + (kal_uintptr)len + 1 > total) break;
+		if (kal_env_arg(i, at, (kal_uintptr)len) != len) break;
+		at[len] = 0;
+		v[n++] = at;
+		at += len + 1;
 	}
 	v[n] = 0;
 	g_argv = v;
@@ -189,32 +202,48 @@ void __okm_init_env(void)
 	 * small operations rather than one that answers both: the one that answered
 	 * both needed two buffers, two capacities and two lengths, and its second
 	 * half was the lookup written again. The set does not change while the
-	 * program runs, so the index holds across the two calls. */
-	int envc = 0;
-	const kal_uintptr n = kal_env_var_count();
+	 * program runs, so the index holds across the calls. Three passes: the
+	 * longest name (for the one buffer a name is read into), each entry's
+	 * length, and the entries written into one block. */
+	kal_uintptr n = kal_env_var_count();
 	if (n > (kal_uintptr)INT_MAX - 1) okm_no_memory_for("variables");
-	char** envp = kal_alloc((n + 1) * sizeof(char*), _Alignof(char*));
-	if (!envp) okm_no_memory_for("variables");
+	kal_uintptr longest = 0;
 	for (kal_uintptr i = 0; i < n; i++) {
 		const kal_intptr nlen = kal_env_var_at(i, 0, 0);
-		if (nlen < 0) break;
-		char* name = kal_alloc((kal_uintptr)nlen + 1, 1);
-		if (!name) okm_no_memory_for("variables");
-		if (kal_env_var_at(i, name, (kal_uintptr)nlen) != nlen) break;
-		name[nlen] = 0;
-
+		if (nlen < 0) { n = i; break; }
+		if ((kal_uintptr)nlen > longest) longest = (kal_uintptr)nlen;
+	}
+	char* name = kal_alloc(longest + 1, 1);
+	if (!name) okm_no_memory_for("variables");
+	kal_uintptr total = 0;
+	for (kal_uintptr i = 0; i < n; i++) {
+		const kal_intptr nlen = kal_env_var_at(i, name, longest);
+		if (nlen < 0 || (kal_uintptr)nlen > longest) { n = i; break; }
+		const kal_intptr vlen = kal_env_var(name, (kal_uintptr)nlen, 0, 0);
+		const kal_uintptr entry = (kal_uintptr)nlen + (vlen < 0 ? 0 : (kal_uintptr)vlen) + 2;
+		if (total + entry < total) okm_no_memory_for("variables");
+		total += entry;
+	}
+	char** envp = kal_alloc((n + 1) * sizeof(char*), _Alignof(char*));
+	char* block = total ? kal_alloc(total, 1) : 0;
+	if (!envp || (total && !block)) okm_no_memory_for("variables");
+	int envc = 0;
+	char* at = block;
+	for (kal_uintptr i = 0; i < n; i++) {
+		const kal_intptr nlen = kal_env_var_at(i, name, longest);
+		if (nlen < 0 || (kal_uintptr)nlen > longest) break;
 		const kal_intptr vlen = kal_env_var(name, (kal_uintptr)nlen, 0, 0);
 		const kal_uintptr have = vlen < 0 ? 0 : (kal_uintptr)vlen;
-		char* p = kal_alloc((kal_uintptr)nlen + have + 2, 1);
-		if (!p) okm_no_memory_for("variables");
-		for (kal_intptr k = 0; k < nlen; k++) p[k] = name[k];
-		p[nlen] = '=';
-		if (have) kal_env_var(name, (kal_uintptr)nlen, p + nlen + 1, have);
-		p[nlen + 1 + have] = 0;
-		kal_free(name, (kal_uintptr)nlen + 1, 1);
-		envp[envc++] = p;
+		if ((kal_uintptr)(at - block) + (kal_uintptr)nlen + have + 2 > total) break;
+		for (kal_intptr k = 0; k < nlen; k++) at[k] = name[k];
+		at[nlen] = '=';
+		if (have) kal_env_var(name, (kal_uintptr)nlen, at + nlen + 1, have);
+		at[nlen + 1 + have] = 0;
+		envp[envc++] = at;
+		at += (kal_uintptr)nlen + have + 2;
 	}
 	envp[envc] = 0;
+	kal_free(name, longest + 1, 1);
 	__environ = envp;
 }
 

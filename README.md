@@ -114,6 +114,10 @@ names), and this library follows it; what a program sees of the C library does n
   an endpoint through a `struct kal_place`, `getpeername` and `getsockname` are `kal_conn_endpoint`.
   Still imported weakly: a backend without the interface makes `socket` answer `EAFNOSUPPORT`.
 - **`pipe` is `kal_process_pipe`**, its ends released as owned streams.
+- **Each vector's strings are one allocation** (`port/src/okm_start.c`): the arguments and the
+  variables a program was started with were copied one allocation per string, and where an allocation is
+  a mapping of whole pages (openkal-svr4 on the System V kernel) a copy started with two thousand
+  arguments ended for want of memory before `main`. The lengths are measured first.
 - The implementations beneath are each the first written against 0.27: openkal-linux 0.28, -macos 0.25,
   -windows 0.24, -freebsd 0.3, -opensbi 0.11.
 
