@@ -190,6 +190,18 @@ if [ "$implementation" = none ]; then
         echo "pointed this package at $pkg's working tree"
     done
     sed -n '/^\[target/,/^$/p' "$here/mcpp.toml"
+    # AND THE PLATFORM, FROM THE SAME-NAMED BRANCH WHERE IT HAS ONE. An image is linked and sealed
+    # by its platform's tools, and a released platform's okld refuses what an unreleased line of
+    # openkal declares (`kal_close' was neither a name openkal declared nor one another image
+    # exported). Without the branch the engine's default platform is used, as after a release.
+    if git ls-remote --exit-code --heads https://github.com/openkal-org/openkal-platform.git "$branch" > /dev/null 2>&1; then
+        for m in "$here"/examples/*/mcpp.toml "$here"/examples/*/*/mcpp.toml "$here"/bench/mcpp.toml; do
+            [ -f "$m" ] && grep -q "^\[target\.'cfg(os = \"openkal\")'" "$m" || continue
+            grep -q '^platform = ' "$m" && continue
+            printf '\n[target.'"'"'cfg(os = "openkal")'"'"']\nplatform = { name = "openkal-platform", git = "https://github.com/openkal-org/openkal-platform.git", branch = "%s" }\n' "$branch" >> "$m"
+            echo "pointed ${m#$here/} at openkal-platform's $branch"
+        done
+    fi
     echo none
     exit 0
 fi
