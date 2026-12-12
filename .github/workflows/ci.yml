@@ -1304,9 +1304,9 @@ jobs:
       - name: The implementation for that system
         run: |
           branch="$MUSL_WORKTREE_REF"
-          git clone --quiet https://github.com/mcpplibs/openkal-macos.git ../openkal-macos
+          git clone --quiet https://github.com/openkal-org/openkal-macos.git ../openkal-macos
           git -C ../openkal-macos checkout --quiet "origin/$branch" 2>/dev/null || true
-          git clone --quiet https://github.com/mcpplibs/openkal.git ../openkal
+          git clone --quiet https://github.com/openkal-org/openkal.git ../openkal
           git -C ../openkal checkout --quiet "origin/$branch" 2>/dev/null || true
 
       - name: Install LLVM
@@ -1507,7 +1507,7 @@ jobs:
           # THE SAME-NAMED BRANCH, as the images were built against: an image
           # of this branch imports what the loader of that branch binds.
           branch="$MUSL_WORKTREE_REF"
-          git clone --quiet https://github.com/mcpplibs/openkal-image.git "$RUNNER_TEMP/oi"
+          git clone --quiet https://github.com/openkal-org/openkal-image.git "$RUNNER_TEMP/oi"
           if git -C "$RUNNER_TEMP/oi" rev-parse --verify --quiet "origin/$branch" > /dev/null; then
             git -C "$RUNNER_TEMP/oi" checkout --quiet "origin/$branch"
           fi

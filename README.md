@@ -1,6 +1,6 @@
 # openkal-musl
 
-musl 1.2.5 redirected onto [openkal](https://github.com/mcpplibs/openkal).
+musl 1.2.5 redirected onto [openkal](https://github.com/openkal-org/openkal).
 
 The specification claims that porting one C library causes the software above it
 to run on every implementation. This package is that port, and it exists so that
