@@ -267,7 +267,7 @@ defines = ["OKM_HAS_TASK=0"]
 # other. What the image form adds is libokld --- the loader the image format
 # defines --- for `dlopen', which places further images the same way.
 [target.'cfg(os = "openkal")'.dependencies]
-openkal-ld = "^0.7.0"
+openkal-ld = { git = "https://github.com/mcpplibs/openkal-image.git", branch = "eco/converge" }   # "^0.8.0" once released
 
 # The routines a compiler emits calls to and no C library defines --- on
 # AArch64, every arithmetic operation on a 128-bit `long double`, which
@@ -330,14 +330,14 @@ openkal-windows = { git = "https://github.com/mcpplibs/openkal-windows.git", bra
 # openkal.process (LoadImage and StartImage, a started program run to its end
 # first), and the same sources take it.
 [target.'cfg(os = "uefi")'.dependencies]
-openkal-uefi = { version = "^0.13.0", features = ["standalone"] }
+openkal-uefi = { git = "https://github.com/mcpplibs/openkal-uefi.git", branch = "eco/converge", features = ["standalone"] }   # "^0.14.0" once released
 
 # DOS (0.29.6; technical experiment only): openkal-dos through DPMI, standalone: its entry hands
 # the program to this library (`__libc_start_main'). The row is a platform's (`i686-dos-musl',
 # an ELF32 executable behind openkal-dos's stub). 0.30.1 names 0.3, which provides
 # openkal.process (EXEC, a started program run to its end first).
 [target.'cfg(os = "dos")'.dependencies]
-openkal-dos = { version = "^0.3.0", features = ["standalone"] }
+openkal-dos = { git = "https://github.com/mcpplibs/openkal-dos.git", branch = "eco/converge", features = ["standalone"] }   # "^0.4.0" once released
 
 # The feature macros musl's own build establishes.
 #

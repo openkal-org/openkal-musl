@@ -8,12 +8,12 @@ the claim can be checked rather than repeated.
 
 ```toml
 [dependencies]
-openkal-musl = "0.30.6"
+openkal-musl = "0.31.0"
 ```
 
-The package states compatible ranges for the packages beneath it: OpenKal ^0.26,
-Linux ^0.27, macOS ^0.24, Windows ^0.23, FreeBSD ^0.2, UEFI ^0.12, DOS ^0.2,
-OpenSBI ^0.10 and the image loader (openkal-ld) ^0.7. A target that
+The package states compatible ranges for the packages beneath it: OpenKal ^0.27,
+Linux ^0.28, macOS ^0.25, Windows ^0.24, FreeBSD ^0.3, UEFI ^0.14, DOS ^0.4,
+OpenSBI ^0.11 and the image loader (openkal-ld) ^0.8. A target that
 selects openkal-platform receives the exact versions of its version group; any
 other build receives the newest compatible release, recorded in `mcpp.lock`.
 
