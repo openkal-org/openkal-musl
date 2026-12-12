@@ -40,7 +40,7 @@ env:
   MCPP_VERSION: 2026.12.13.1
   # okrun is built from openkal-image, whose openkal-run states its own floor.
   OKRUN_MCPP_VERSION: 2026.12.13.1
-  XLINGS_VERSION: v2026.10.26.1
+  XLINGS_VERSION: v2026.12.5.3
   # The mtest engine the probes and the bench are run under and reported with
   # (tools/run-probe.sh with MTEST set; tests/mtest_protocol.h is what they
   # speak).
@@ -1455,7 +1455,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:
-      XLINGS_VERSION: v2026.10.26.1
+      XLINGS_VERSION: v2026.12.5.3
     strategy:
       fail-fast: false
       matrix:
