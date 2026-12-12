@@ -2789,7 +2789,7 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 	 *
 	 * The flags argument is ignored: GRND_NONBLOCK asks for a short read and
 	 * `kal_random_fill` has no partial success to report. An environment that
-	 * blocks says so in `kal_random_props`.
+	 * blocks says so in `kal_props(KAL_IFACE_RANDOM)`.
 	 *
 	 * AND THE REFERENCE IS WEAK, BECAUSE THE INTERFACE IS OPTIONAL.
 	 *

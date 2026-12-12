@@ -290,11 +290,11 @@ jobs:
 
           # AND THIS PACKAGE'S OWN OBJECTS, WHICH IS NOT WHAT A SEARCH UNDER
           # `target/` FINDS. Measured while this step was extended: a search of
-          # everything under `target/` reported `kal_net_accept` and
+          # everything under `target/` reported the accept of a connection and
           # `kal_datagram_recv_from` as undefined STRONG references and the other
           # nine as weak — because the DEPENDENCY's objects are there too, under
           # `obj/mcpplibs_*`, and openkal-linux's `kal_timeout_accept` refers to
-          # its own `kal_net_accept` strongly. That is correct for an
+          # its own accept strongly. That is correct for an
           # implementation and says nothing about this port.
           objs=$(find target/*/*/obj -maxdepth 1 -name '*.o')
           n=$(printf '%s\n' "$objs" | grep -c . || true)
@@ -317,7 +317,7 @@ jobs:
           # AND THE SAME FOR EVERY INTERFACE THE 0.8 ROUTES REACH, WHICH IS
           # WHY THIS STEP IS NOT A SINGLE ASSERTION ANY MORE.
           #
-          # `openkal.net`, `openkal.datagram`, `openkal.timeout` and
+          # `openkal.conn`, `openkal.datagram`, `openkal.timeout` and
           # `openkal.space` are optional in exactly the sense `openkal.random`
           # is, and openkal-opensbi and openkal-uefi decline all four. A strong
           # reference to any one of them would make a bare-metal program that
@@ -330,11 +330,13 @@ jobs:
           # that file and report nothing about the others.
 
           weakfail=0
-          for name in kal_net_connect kal_net_listen kal_net_accept kal_net_close \
+          # (openkal 0.27: a connection's release is `kal_close', which every
+          # implementation provides, so it is not among them.)
+          for name in kal_conn_open kal_conn_listen kal_conn_accept \
                       kal_datagram_open kal_datagram_recv_from \
                       kal_timeout_read kal_timeout_write kal_timeout_accept \
                       kal_timeout_wait_process \
-                      kal_space_start kal_process_channel; do
+                      kal_space_start kal_process_pipe; do
             if grep -qE "^ *U $name\$" syms.txt; then
               echo "::error::$name is an undefined STRONG reference; an interface a backend may decline has been made mandatory"
               weakfail=1
@@ -348,28 +350,16 @@ jobs:
           [ "$weakfail" = 0 ] || exit 1
           echo "  ok  every optional interface is referenced weakly, and kal_time_sleep is strong"
 
-          # AND ONE OF THEM IS AN OBJECT, WHICH IS NOT TESTED THE WAY THE
-          # ELEVEN ABOVE ARE.
-          #
-          # Every name above is a function, so `if (kal_net_connect)` tests the
-          # ADDRESS and is correct. `kal_process_props` is a capability word:
-          # the same spelling would READ it, and where the definition is absent
-          # the object sits at address zero --- so the test written to prevent a
-          # null dereference would be one. okm_opt.h takes the address, once, and
-          # every caller reaches the word through that.
-          #
-          # WHAT THIS STEP CAN AND CANNOT SEE. That the reference is weak, it
-          # can. That the source takes the address rather than reading the value,
-          # it cannot --- both forms leave a relocation. The rule is stated where
-          # it is used and asserted here only against the failure a link can
-          # produce: a strong reference, which would make a backend that declines
-          # `openkal.process` fail to link every program.
-          case "$(grep -E '^ *[wv] kal_process_props$' syms.txt | wc -l)" in
-            0) echo "::error::kal_process_props is not a weak reference in these objects"
-               grep kal_process_props syms.txt || echo "        (it is referenced nowhere)"
-               exit 1 ;;
-            *) echo "  weak object: kal_process_props" ;;
-          esac
+          # AN INTERFACE'S PROPERTIES ARE ASKED OF `kal_props' (openkal 0.27), in
+          # openkal.version, which every implementation provides: a strong
+          # reference is correct, and an interface the backend declines answers
+          # zero. Until 0.26 each interface's word was its own object, weak, and
+          # checked here.
+          grep -qE '^ *U kal_props$' syms.txt \
+            || { echo "::error::kal_props is not an undefined strong reference in these objects"
+                 grep kal_props syms.txt || echo "        (it is referenced nowhere)"
+                 exit 1; }
+          echo "  strong: kal_props"
 
       # ASKING WHETHER A STREAM IS A TERMINAL GETS THE RIGHT ANSWER.
       #

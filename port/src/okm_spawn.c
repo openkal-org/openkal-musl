@@ -38,8 +38,8 @@
  * openkal-linux#13; measured by a consumer, not here, because the probe in
  * examples/subprocess started programs and never redirected first.
  *
- * THE ATOM WAS ALREADY PRESENT. `kal_fs_stream' is a required operation of
- * `openkal.fs' and this port has stored its result in every file description
+ * THE ATOM WAS ALREADY PRESENT. A file's stream (`kal_stream_of', 0.27) is a required
+ * operation, and this port has stored it in every file description
  * since okm_syscall.c opened one. What was missing was the route from the table
  * to the spawn, which is the same shape as the defect that report began with.
  *
@@ -530,7 +530,7 @@ int __okm_spawn_common(pid_t* restrict res, const char* restrict path,
 			}
 			case FDOP_OPEN: {
 				/* EXPRESSIBLE, AND IT WAS REFUSED. `kal_fs_open' produces the
-				 * file and `kal_fs_stream' produces the stream to place, both of
+				 * file and `kal_stream_of' produces the stream to place, both of
 				 * them required operations this port already calls elsewhere.
 				 * Refusing it forced every caller wanting a program's output in
 				 * a file through `dup2' --- which is the route openkal-linux#13

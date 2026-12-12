@@ -10,7 +10,7 @@
  *   carried --- the arguments, the named values --- through openkal.env.
  *
  *   src/env/__init_tls.c reads the program's own ELF headers in order to build
- *   the thread-local storage image. openkal reports, through kal_task_props,
+ *   the thread-local storage image. openkal reports, through kal_props(KAL_IFACE_TASK),
  *   that a started context already observes the toolchain's thread-local
  *   storage, so there is no image for this layer to build: musl needs one slot
  *   in it, and that slot is __okm_tp.
