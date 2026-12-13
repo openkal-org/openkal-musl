@@ -1,6 +1,6 @@
 # openkal-musl
 
-musl 1.2.5 redirected onto [openkal](https://github.com/mcpplibs/openkal).
+musl 1.2.5 redirected onto [openkal](https://github.com/openkal-org/openkal).
 
 The specification claims that porting one C library causes the software above it
 to run on every implementation. This package is that port, and it exists so that
@@ -8,12 +8,12 @@ the claim can be checked rather than repeated.
 
 ```toml
 [dependencies]
-openkal-musl = "0.30.6"
+openkal-musl = "0.31.0"
 ```
 
-The package states compatible ranges for the packages beneath it: OpenKal ^0.26,
-Linux ^0.27, macOS ^0.24, Windows ^0.23, FreeBSD ^0.2, UEFI ^0.12, DOS ^0.2,
-OpenSBI ^0.10 and the image loader (openkal-ld) ^0.7. A target that
+The package states compatible ranges for the packages beneath it: OpenKal ^0.27,
+Linux ^0.28, macOS ^0.25, Windows ^0.24, FreeBSD ^0.3, UEFI ^0.14, DOS ^0.4,
+OpenSBI ^0.11 and the image loader (openkal-ld) ^0.8. A target that
 selects openkal-platform receives the exact versions of its version group; any
 other build receives the newest compatible release, recorded in `mcpp.lock`.
 
@@ -99,6 +99,29 @@ initialisers run inside it, on the facilities it was built against.
 
 The decision belongs to the program because the build tool reads it from the
 program. A dependency that declared it would be declaring it for itself.
+
+
+## What 0.31.0 changes (openkal 0.27)
+
+openkal 0.27 converges the surface (its `docs/model.md` is the model, `docs/migration/0.27.md` the
+names), and this library follows it; what a program sees of the C library does not change.
+
+- **Releases, streams and properties are the core's.** A file, a directory, a process and a pipe's end
+  are released with `kal_close`, a file's stream is `kal_stream_of`, and every capability word is
+  `kal_props(KAL_IFACE_*)` --- operations every implementation has, so `port/src/okm_opt.h` no longer
+  imports them weakly or keeps a stand-in for an absent interface's release.
+- **Sockets are `openkal.conn`** in its stream shape (`port/src/okm_net.c`): `connect` and `listen` reach
+  an endpoint through a `struct kal_place`, `getpeername` and `getsockname` are `kal_conn_endpoint`.
+  Still imported weakly: a backend without the interface makes `socket` answer `EAFNOSUPPORT`.
+- **`pipe` is `kal_process_pipe`**, its ends released as owned streams.
+- **Each vector's strings are one allocation** (`port/src/okm_start.c`): the arguments and the
+  variables a program was started with were copied one allocation per string, and where an allocation is
+  a mapping of whole pages (openkal-svr4 on the System V kernel) a copy started with two thousand
+  arguments ended for want of memory before `main`. The lengths are measured first.
+- The implementations beneath are each the first written against 0.27: openkal-linux 0.28, -macos 0.25,
+  -windows 0.24, -freebsd 0.3, -opensbi 0.11.
+
+The sections below use the names of the openkal each version was written against.
 
 ## The C environment this package presents
 
