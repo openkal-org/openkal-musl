@@ -178,7 +178,7 @@ tcsetattr = { form = "accepted-no-effect", note = "openkal names four positions 
 
 [dependencies]
 # openkal 0.27, the converged surface; each implementation below is the first written against it.
-openkal = { git = "https://github.com/openkal-org/openkal.git", branch = "eco/converge" }   # "^0.27.0" once released
+openkal = "^0.27.1"
 
 # An ordinary consumer of openkal declares the specification and leaves the
 # choice of implementation to whoever builds the program, which is what the
@@ -193,14 +193,14 @@ openkal = { git = "https://github.com/openkal-org/openkal.git", branch = "eco/co
 #
 # The consequence for a program is that it names this package and nothing else.
 [target.'cfg(os = "linux")'.dependencies]
-openkal-linux = { git = "https://github.com/openkal-org/openkal-linux.git", branch = "eco/converge", features = ["standalone"] }   # "^0.28.0" once released
+openkal-linux = { version = "^0.28.0", features = ["standalone"] }
 
 # FreeBSD (0.29.1): the kernel-level implementation, standalone, as Linux's is.
 # This C library is written above openkal, so the implementation beneath it is
 # the whole of the program's environment: the rows `x86_64-freebsd-musl' and
 # `aarch64-freebsd-musl'.
 [target.'cfg(os = "freebsd")'.dependencies]
-openkal-freebsd = { git = "https://github.com/openkal-org/openkal-freebsd.git", branch = "eco/converge", features = ["standalone"] }   # "^0.3.0" once released
+openkal-freebsd = { version = "^0.3.0", features = ["standalone"] }
 
 [target.'cfg(os = "macos")'.dependencies]
 # 0.12.0 is the first release of this implementation that declares which
@@ -210,7 +210,7 @@ openkal-freebsd = { git = "https://github.com/openkal-org/openkal-freebsd.git", 
 # is the shape of a check that silently does not run --- while the same
 # consumer was answered on Linux and Windows, whose implementations have
 # carried the array since openkal-linux 0.15.0 and openkal-windows 0.10.0.
-openkal-macos = { git = "https://github.com/openkal-org/openkal-macos.git", branch = "eco/converge", features = ["standalone"] }   # "^0.25.0" once released
+openkal-macos = { version = "^0.25.0", features = ["standalone"] }
 
 # FIRST STEP TOWARD A BARE MACHINE, AND NOT THE WHOLE OF IT.
 #
@@ -221,7 +221,7 @@ openkal-macos = { git = "https://github.com/openkal-org/openkal-macos.git", bran
 # runtime that receives control, and a C library configured for an environment
 # with no process to exit from. So this declares the implementation and stops.
 [target.'cfg(os = "none")'.dependencies]
-openkal-opensbi = { git = "https://github.com/openkal-org/openkal-opensbi.git", branch = "eco/converge", features = ["standalone"] }   # "^0.11.0" once released
+openkal-opensbi = { version = "^0.11.0", features = ["standalone"] }
 
 # WHICH OPENKAL INTERFACES THE IMPLEMENTATION BENEATH IS EXPECTED TO PROVIDE.
 #
@@ -267,7 +267,7 @@ defines = ["OKM_HAS_TASK=0"]
 # other. What the image form adds is libokld --- the loader the image format
 # defines --- for `dlopen', which places further images the same way.
 [target.'cfg(os = "openkal")'.dependencies]
-openkal-ld = { git = "https://github.com/openkal-org/openkal-image.git", branch = "eco/converge" }   # "^0.8.0" once released
+openkal-ld = "^0.8.0"
 
 # The routines a compiler emits calls to and no C library defines --- on
 # AArch64, every arithmetic operation on a 128-bit `long double`, which
@@ -317,7 +317,7 @@ sources = [
 requires = ["mcpp:compiler-runtime=compiler-rt"]
 
 [target.'cfg(windows)'.dependencies]
-openkal-windows = { git = "https://github.com/openkal-org/openkal-windows.git", branch = "eco/converge", features = ["standalone"] }   # "^0.24.0" once released
+openkal-windows = { version = "^0.24.0", features = ["standalone"] }
 
 # UEFI (0.29.6): the implementation on the firmware's Boot Services, standalone:
 # its entry hands the program to this library (`__libc_start_main'). The row is
@@ -330,14 +330,14 @@ openkal-windows = { git = "https://github.com/openkal-org/openkal-windows.git", 
 # openkal.process (LoadImage and StartImage, a started program run to its end
 # first), and the same sources take it.
 [target.'cfg(os = "uefi")'.dependencies]
-openkal-uefi = { git = "https://github.com/openkal-org/openkal-uefi.git", branch = "eco/converge", features = ["standalone"] }   # "^0.14.0" once released
+openkal-uefi = { version = "^0.14.0", features = ["standalone"] }
 
 # DOS (0.29.6; technical experiment only): openkal-dos through DPMI, standalone: its entry hands
 # the program to this library (`__libc_start_main'). The row is a platform's (`i686-dos-musl',
 # an ELF32 executable behind openkal-dos's stub). 0.30.1 names 0.3, which provides
 # openkal.process (EXEC, a started program run to its end first).
 [target.'cfg(os = "dos")'.dependencies]
-openkal-dos = { git = "https://github.com/openkal-org/openkal-dos.git", branch = "eco/converge", features = ["standalone"] }   # "^0.4.0" once released
+openkal-dos = { version = "^0.4.0", features = ["standalone"] }
 
 # The feature macros musl's own build establishes.
 #
