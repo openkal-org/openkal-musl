@@ -42,7 +42,7 @@ esac
 echo "building for ${target:-$(uname -s)}, so the implementation is $implementation"
 
 fetch() {
-    local repo="$1" at="$beside/$1"
+    local repo="$1" at="$beside/$1" release="${2:-}"
     if [ -d "$at/.git" ]; then
         echo "$repo is already beside this package"
         return
@@ -54,6 +54,11 @@ fetch() {
     if git -C "$at" rev-parse --verify --quiet "origin/$branch" > /dev/null; then
         git -C "$at" checkout --quiet "origin/$branch"
         echo "$repo is at $branch $(git -C "$at" rev-parse --short HEAD)"
+    elif [ -n "$release" ] && git -C "$at" rev-parse --verify --quiet "refs/tags/$release" > /dev/null; then
+        # A package that names one release of another is built over that release: its main has
+        # gone on to the next LLVM, which this package has not taken.
+        git -C "$at" checkout --quiet "refs/tags/$release"
+        echo "$repo is at its release $release"
     else
         echo "$repo has no $branch; its default branch is used" \
              "($(git -C "$at" rev-parse --short HEAD))"
@@ -63,7 +68,8 @@ fetch() {
 fetch openkal
 if [ "$implementation" = none ]; then
     fetch openkal-image
-    fetch compiler-rt-builtins
+    fetch compiler-rt-builtins \
+        "$(sed -n 's/^llvm\.compiler-rt-builtins *= *"\([0-9.]*\)".*/\1/p' "$here/mcpp.toml" | head -1)"
 else
     fetch "$implementation"
 fi
