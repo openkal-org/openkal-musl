@@ -119,6 +119,18 @@ static void mutations(int dirfd)
 	struct statvfs capacity;
 	check(statvfs(".", &capacity) == 0 && capacity.f_bsize > 0,
 	      "the filesystem capacity resolves its name");
+	struct statvfs holding;
+	check(statvfs("renamed", &holding) == 0 && holding.f_blocks == capacity.f_blocks,
+	      "a file's capacity is that of the volume holding it");
+	errno = 0;
+	check(statvfs("absent", &holding) == -1 && errno == ENOENT,
+	      "an absent name has no capacity");
+	/* A mounted volume of another size than `/': proc holds no blocks at all. */
+	struct statvfs top;
+	if (access("/proc/self", F_OK) == 0)
+		check(statvfs("/", &top) == 0 && top.f_blocks > 0
+		      && statvfs("/proc/self", &holding) == 0 && holding.f_blocks == 0,
+		      "a name on another volume is answered with that volume's capacity");
 	check(unlinkat(dirfd, "renamed", 0) == 0 && unlinkat(dirfd, "dest", 0) == 0
 	      && unlinkat(dirfd, "nested", AT_REMOVEDIR) == 0,
 	      "unlinkat removes both files and the directory");
