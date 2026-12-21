@@ -2,6 +2,13 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.31.1 changes
+
+`statfs`, and `statvfs` and `std::filesystem::space` through it, answer for the volume that holds the
+name. They answered for the volume of the grant the name was resolved against, commonly `/`: a
+directory on a volume of its own (`/data` on Android, a separate `/home`) was given the root volume's
+capacity. An absent name is `ENOENT`, where it was answered too.
+
 ## What 0.31.0 changes (openkal 0.27)
 
 openkal 0.27 converges the surface (its `docs/model.md` is the model, `docs/migration/0.27.md` the

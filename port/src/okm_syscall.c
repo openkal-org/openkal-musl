@@ -2028,9 +2028,26 @@ static __attribute__((__noinline__)) syscall_arg_t do_scratch_call(
 		struct okm_at* const at = &scratch.one;
 		const syscall_arg_t r = okm_resolve(AT_FDCWD, (const char*)a1, at, 0);
 		if (r) return r;
+		/* THE VOLUME THAT HOLDS THE NAME, NOT THE BASE'S (0.31.1). The base is
+		 * the grant the name was resolved against, commonly `/', and a name
+		 * beneath it may lie on another volume: on Android `/data' was answered
+		 * with the system partition's 48 MB while 13 GB were free. A name that
+		 * is no directory is on the volume of the directory holding it. */
+		size_t len = at->len;
 		struct kal_dir d;
-		int e = okm_fs_open_dir(at->base, ".", 1, &d);
-		if (e != kal_ok) return -okm_errno(e);
+		int e = okm_fs_open_dir(at->base, at->rel, len, &d);
+		if (e != kal_ok) {
+			struct kal_node_info info = { .self_size = sizeof info };
+			const int ie = okm_fs_info(at->base, at->rel, len, 0, KAL_INFO_KIND, &info);
+			if (ie != kal_ok) return -okm_errno(ie);
+			if (info.kind == kal_node_absent) return -ENOENT;
+			if (info.kind == kal_node_directory) return -okm_errno(e);
+			while (len && at->rel[len - 1] != '/') len--;
+			while (len > 1 && at->rel[len - 1] == '/') len--;
+			e = len ? okm_fs_open_dir(at->base, at->rel, len, &d)
+			        : okm_fs_open_dir(at->base, ".", 1, &d);
+			if (e != kal_ok) return -okm_errno(e);
+		}
 		kal_u64 total = 0, avail = 0;
 		e = okm_fs_capacity(d, &total, &avail);
 		okm_fs_close_dir(d);
