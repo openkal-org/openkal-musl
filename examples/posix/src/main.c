@@ -212,7 +212,7 @@ int main(int argc, char **argv, char **envp) {
 	check(access(name, F_OK) != 0 && errno == ENOENT, "the old name is gone, and says so");
 	check(unlink("okm-probe2.tmp") == 0, "the new name is removed");
 
-	/* A rename that needs a copy is EXDEV, on which a program copies (0.31.3):
+	/* A rename that needs a copy is EXDEV, on which a program copies (0.31.4):
 	 * observed where another volume is at hand, as /dev/shm is on Linux. */
 	{
 		struct stat here, there;
@@ -225,7 +225,7 @@ int main(int argc, char **argv, char **envp) {
 		}
 	}
 
-	/* The change time is the environment's own (0.31.3): it is not the modification
+	/* The change time is the environment's own (0.31.4): it is not the modification
 	 * time a program sets. An implementation that is not told it answers with the
 	 * modification time; Linux's and macOS's are told. */
 	{

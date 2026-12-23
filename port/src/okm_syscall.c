@@ -427,7 +427,7 @@ static syscall_arg_t do_openat(int dirfd, const char* path, int flags, int mode)
 	return fd;
 }
 
-/* A RENAME THE ENVIRONMENT COULD DO ONLY BY COPYING (0.31.3) is openkal's
+/* A RENAME THE ENVIRONMENT COULD DO ONLY BY COPYING (0.31.4) is openkal's
  * kal_err_not_supported: another volume, or a directory of what lies below in one
  * whose changes are kept apart. EXDEV is the word for both on which `mv' and the
  * C++ library copy; it was reported as an operation this system does not have. */
@@ -479,7 +479,7 @@ static void fill_kstat(const struct kal_node_info* in, struct kstat* out)
 	out->st_mtime_nsec = (kal_i64)(in->modified_ns % 1000000000u);
 	out->st_atime_sec  = out->st_mtime_sec;
 	out->st_atime_nsec = out->st_mtime_nsec;
-	/* WHEN THE ENVIRONMENT LAST CHANGED THE NODE (0.31.3, openkal 0.27.4), which no
+	/* WHEN THE ENVIRONMENT LAST CHANGED THE NODE (0.31.4, openkal 0.27.4), which no
 	 * program sets: a file rewritten and given its former modification time is told
 	 * by it, as `git' and a backup rely upon. Where it is not told, the
 	 * modification time, as before. */
