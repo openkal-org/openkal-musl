@@ -1070,6 +1070,39 @@ int main(int argc, char** argv)
 			check(chmod(path, 0666) == 0,
 			      "a request equal to the mode already reported succeeds,"
 			      " asking nothing of the volume");
+
+			/* --- a file made with a mode that may be started (0.31.4) ----- *
+			 *
+			 * A linker writing a program and `copy_file' say it so, and call no
+			 * `chmod'. The mode is that of a file the call makes: one that is
+			 * there keeps what it has. */
+			const char *const made = "chmod-made-probe.tmp";
+			const unsigned startable = volume_has_it ? 0777u : 0666u;
+			struct stat m;
+			unlink(made);
+			int fd = open(made, O_WRONLY | O_CREAT | O_TRUNC, 0755);
+			check(fd >= 0 && write(fd, "x", 1) == 1 && close(fd) == 0 && stat(made, &m) == 0
+			      && (m.st_mode & 07777) == startable,
+			      "a file made with a mode that may be started may be, where the volume records it");
+			check(chmod(made, 0666) == 0, "the right is taken away again");
+			fd = open(made, O_WRONLY | O_CREAT | O_TRUNC, 0755);
+			check(fd >= 0 && close(fd) == 0 && stat(made, &m) == 0 && (m.st_mode & 07777) == 0666 && m.st_size == 0,
+			      "opened again with the same mode, a file that is there is emptied and keeps what it has");
+			errno = 0;
+			check(open(made, O_WRONLY | O_CREAT | O_EXCL, 0755) == -1 && errno == EEXIST,
+			      "one that has to be new is refused as before");
+			unlink(made);
+			fd = open(made, O_WRONLY | O_CREAT | O_EXCL, 0644);
+			check(fd >= 0 && close(fd) == 0 && stat(made, &m) == 0 && (m.st_mode & 07777) == 0666,
+			      "a file made with a mode that may not be started may not be");
+			unlink(made);
+			if (symlink(made, "chmod-link-probe.tmp") == 0) {
+				fd = open("chmod-link-probe.tmp", O_WRONLY | O_CREAT, 0755);
+				check(fd >= 0 && close(fd) == 0 && stat(made, &m) == 0 && (m.st_mode & 07777) == startable,
+				      "made through a link that led to nothing, it is the same");
+				unlink("chmod-link-probe.tmp");
+				unlink(made);
+			}
 		}
 		unlink(path);
 

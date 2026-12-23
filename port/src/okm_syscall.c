@@ -308,9 +308,33 @@ static syscall_arg_t do_transfer_at(int fd, const struct iovec* v, int count,
 
 /* --- opening --------------------------------------------------------------- */
 
+/* A FILE MADE WITH A MODE THAT MAY BE STARTED IS ONE THAT MAY (0.31.4). openkal
+ * records no permission bits (docs/design.md), and whether a node may be started
+ * is the one thing of a mode it does record (`do_chmod' below). A linker that
+ * writes a program and `std::filesystem::copy_file' say it with the mode they
+ * create the file with and call no `chmod' afterwards: their programs could not be
+ * started. As POSIX has it, the mode is that of a file this call makes; one that
+ * is there keeps what it has. A name that leads to nothing through a link is
+ * there for the first attempt and is made by the second. A volume that does not
+ * record the property has the file without it. */
+static int open_file(const struct okm_at* at, int flags, int mode, struct kal_file* f)
+{
+	const kal_uintptr want = okm_open_flags(flags);
+	if (!(flags & O_CREAT) || !(mode & 0111)) return okm_fs_open(at->base, at->rel, at->len, want, f);
+	int made = 1;
+	int e = okm_fs_open(at->base, at->rel, at->len, (want & ~KAL_OPEN_TRUNCATE) | KAL_OPEN_EXCLUSIVE, f);
+	if (e == kal_err_exists && !(flags & O_EXCL)) {
+		struct kal_node_info there = { .self_size = sizeof there };
+		made = okm_fs_info(at->base, at->rel, at->len, 0, KAL_INFO_KIND, &there) == kal_ok
+		    && there.kind == kal_node_absent;
+		e = okm_fs_open(at->base, at->rel, at->len, want, f);
+	}
+	if (e == kal_ok && made) okm_fs_set_executable_at(at->base, at->rel, at->len, 1);
+	return e;
+}
+
 static syscall_arg_t do_openat(int dirfd, const char* path, int flags, int mode)
 {
-	(void)mode;   /* openkal has no permission bits; see the README */
 	/* THE NULL DEVICE'S NAME IS THIS LIBRARY'S (OKM_NULL), on every
 	 * environment: one whose preopens are volumes holds no such file, and one
 	 * whose program was granted only some directories may hold none either. */
@@ -375,7 +399,7 @@ static syscall_arg_t do_openat(int dirfd, const char* path, int flags, int mode)
 	}
 	else {
 		struct kal_file f;
-		e = okm_fs_open(at.base, at.rel, n, okm_open_flags(flags), &f);
+		e = open_file(&at, flags, mode, &f);
 		if (e == kal_ok) {
 			struct kal_dir nod = { 0 };
 			okm_lock();

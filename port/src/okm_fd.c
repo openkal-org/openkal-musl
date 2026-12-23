@@ -80,7 +80,9 @@ int okm_errno(int e)
  *
  * The mode a caller supplies is not among the inputs, and its absence is not
  * an oversight: `kal_fs_open' takes what a file is opened FOR and not who may
- * later reach it. README.md records what a program observes as a result. */
+ * later reach it. Whether a file made with it may be started is the opener's to
+ * see to (`open_file', okm_syscall.c). README.md records what a program observes
+ * as a result. */
 kal_uintptr okm_open_flags(int flags)
 {
 	kal_uintptr want;

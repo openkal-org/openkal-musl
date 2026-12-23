@@ -8,6 +8,9 @@ Newest first, as the README kept them before it was shortened; the README states
   are kept apart (openkal clause 7.30). It was `EIO` or `ENOSYS`, on which no program copies.
 - `st_ctim` is when the environment last changed the file, where the implementation tells it
   (`KAL_INFO_CHANGED`); it was the modification time, which a program sets.
+- A file made with a mode that may be started may be (`open(path, O_CREAT, 0755)`), where the volume records it.
+  The mode was ignored, so a program written by a linker, or copied by `std::filesystem::copy_file`, could not be
+  started until something called `chmod`: a package that xlings moved between two mounts by copying had lost it.
 
 ## What 0.31.3 changes
 
