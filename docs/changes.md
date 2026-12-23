@@ -2,6 +2,11 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.31.2 changes
+
+An image places further images with openkal-ld ^0.9 (openkal-image 0.9.0), whose reader knows the
+note of the openkal version an image needs (SPEC 12.5). Nothing a program observes changes.
+
 ## What 0.31.1 changes
 
 `statfs`, and `statvfs` and `std::filesystem::space` through it, answer for the volume that holds the
