@@ -1411,8 +1411,13 @@ jobs:
             xlings config --mirror GLOBAL
             mcpp --version
             # A platform named by its branch is cloned before any index is looked at, and what it needs
-            # is then looked up in an index a new machine does not have.
+            # is then looked up in an index a new machine does not have. What the branches of this name
+            # hold and the index does not list yet is listed on this machine (openkal's tools/unreleased.py).
             mcpp index update
+            if [ "$GITHUB_EVENT_NAME" = pull_request ] && curl -fsSL -o "$RUNNER_TEMP/unreleased.py" \
+                 "https://raw.githubusercontent.com/openkal-org/openkal/$MUSL_WORKTREE_REF/tools/unreleased.py"; then
+              python3 "$RUNNER_TEMP/unreleased.py" "$MUSL_WORKTREE_REF"
+            fi
             exit 0
           fi
           xlings install mcpp -y -g
