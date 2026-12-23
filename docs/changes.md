@@ -2,6 +2,19 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.31.4 changes (openkal 0.27.4)
+
+- `rename` that needs a copy is `EXDEV`: another volume, or a directory of what lies below in one whose changes
+  are kept apart (openkal clause 7.30). It was `EIO` or `ENOSYS`, on which no program copies.
+- `st_ctim` is when the environment last changed the file, where the implementation tells it
+  (`KAL_INFO_CHANGED`); it was the modification time, which a program sets.
+- A file made with a mode that may be started may be (`open(path, O_CREAT, 0755)`), where the volume records it.
+  The mode was ignored, so a program written by a linker, or copied by `std::filesystem::copy_file`, could not be
+  started until something called `chmod`: a package that xlings moved between two mounts by copying had lost it.
+- `symlink` to a directory makes a directory's link where the environment keeps two kinds (`KAL_FS_LINK_DIRECTORY`).
+  On Windows it was a file's: what lay in the directory was reached through it, `stat` of it told of no directory,
+  and `std::filesystem::is_directory` and a walk of the tree passed it by.
+
 ## What 0.31.3 changes
 
 `realpath`, and `std::filesystem::canonical` through it, answer for every name beneath a volume

@@ -212,6 +212,34 @@ int main(int argc, char **argv, char **envp) {
 	check(access(name, F_OK) != 0 && errno == ENOENT, "the old name is gone, and says so");
 	check(unlink("okm-probe2.tmp") == 0, "the new name is removed");
 
+	/* A rename that needs a copy is EXDEV, on which a program copies (0.31.4):
+	 * observed where another volume is at hand, as /dev/shm is on Linux. */
+	{
+		struct stat here, there;
+		if (stat(".", &here) == 0 && stat("/dev/shm", &there) == 0 && here.st_dev != there.st_dev) {
+			close(open("okm-xdev.tmp", O_CREAT | O_WRONLY | O_TRUNC, 0644));
+			errno = 0;
+			check(rename("okm-xdev.tmp", "/dev/shm/okm-xdev.tmp") == -1 && errno == EXDEV,
+			      "a rename to another volume is EXDEV");
+			check(unlink("okm-xdev.tmp") == 0, "and the file is where it was");
+		}
+	}
+
+	/* The change time is the environment's own (0.31.4): it is not the modification
+	 * time a program sets. An implementation that is not told it answers with the
+	 * modification time; Linux's and macOS's are told. */
+	{
+		struct utsname u;
+		struct stat s;
+		const struct timespec long_ago[2] = { { 1000000000, 0 }, { 1000000000, 0 } };
+		close(open("okm-ctime.tmp", O_CREAT | O_WRONLY | O_TRUNC, 0644));
+		const int told = uname(&u) == 0 && (!strcmp(u.sysname, "Linux") || !strcmp(u.sysname, "Darwin"));
+		check(utimensat(AT_FDCWD, "okm-ctime.tmp", long_ago, 0) == 0 && stat("okm-ctime.tmp", &s) == 0
+		      && s.st_mtime == 1000000000 && (s.st_ctime > 1700000000 || (!told && s.st_ctime == s.st_mtime)),
+		      "a file given an old modification time says when it was changed");
+		unlink("okm-ctime.tmp");
+	}
+
 	/* renameat2: a flag is done by its meaning or refused, never ignored
 	 * (0.22.4; until then both flags were read as none, and the second
 	 * name's file was lost). The kernel's numbers: RENAME_NOREPLACE 1,
@@ -551,6 +579,48 @@ int main(int argc, char **argv, char **envp) {
 			check(c && a && strcmp(c, a) == 0, "and a name musl's walk answers agrees");
 
 			unlink("okm-probe-link");
+
+			/* A LINK TO A DIRECTORY IS ONE (0.31.4). One environment keeps links of two kinds and was never
+			 * told that the directory's was meant: what lay in the directory was reached through the link, and
+			 * whoever asked what the link leads to was not told of a directory. The content is read beside the
+			 * link, whichever directory the program is in. */
+			mkdir("okm-probe-dir", 0777);
+			mkdir("okm-probe-dir/sub", 0777);
+			close(open("okm-probe-dir/within", O_WRONLY | O_CREAT, 0666));
+			char base[PATH_MAX], whole[PATH_MAX + 16];
+			snprintf(whole, sizeof whole, "%s/okm-probe-dir", realpath(".", base) ? base : "");
+			const struct { const char *content, *link, *within; } dirs[] = {
+				{ "okm-probe-dir", "okm-probe-dirlink", "okm-probe-dirlink/within" },
+				{ whole, "okm-probe-dirlink", "okm-probe-dirlink/within" },
+				{ ".", "okm-probe-dir/self", "okm-probe-dir/self/within" },
+				{ "../../okm-probe-dir", "okm-probe-dir/sub/up", "okm-probe-dir/sub/up/within" },
+			};
+			for (size_t i = 0; i < sizeof dirs / sizeof *dirs; i++) {
+				struct stat to, node;
+				DIR *listed = NULL;
+				const int linked = symlink(dirs[i].content, dirs[i].link) == 0;
+				const int is = linked && stat(dirs[i].link, &to) == 0 && S_ISDIR(to.st_mode)
+				            && lstat(dirs[i].link, &node) == 0 && S_ISLNK(node.st_mode)
+				            && (listed = opendir(dirs[i].link)) != NULL && access(dirs[i].within, F_OK) == 0;
+				if (!is) printf("   a link at %s to %s (errno %d)\n", dirs[i].link, dirs[i].content, errno);
+				check(is, "a link to a directory leads to a directory");
+				if (listed) closedir(listed);
+				check(unlink(dirs[i].link) == 0 && access("okm-probe-dir/within", F_OK) == 0,
+				      "and is removed without what it leads to");
+			}
+			/* ... AND BEHIND A LINK TO ITS OWN DIRECTORY, AS A ROOT'S `usr' -> `.' IS ONE, a directory with a link to
+			 * a file by a whole name: both links are gone through. */
+			char held[PATH_MAX + 32];
+			snprintf(held, sizeof held, "%s/within", whole);
+			const int two = symlink(".", "okm-probe-dir/usr") == 0 && symlink(held, "okm-probe-dir/sub/linked") == 0;
+			check(two && access("okm-probe-dir/usr/sub/linked", F_OK) == 0,
+			      "what lies behind a link to its own directory is reached");
+			unlink("okm-probe-dir/sub/linked");
+			unlink("okm-probe-dir/usr");
+
+			unlink("okm-probe-dir/within");
+			rmdir("okm-probe-dir/sub");
+			rmdir("okm-probe-dir");
 		} else if (errno == ENOSYS || errno == EPERM) {
 			printf("ok:   this volume has no nodes that name others, which it reported\n");
 		} else {

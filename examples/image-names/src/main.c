@@ -13,6 +13,8 @@
 #include <string.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <errno.h>
+#include <sys/stat.h>
 
 static int failures;
 
@@ -26,10 +28,46 @@ static void check(int ok, const char* what)
 	if (!ok) failures++;
 }
 
+static int holds_names(const char* name)
+{
+	char bytes[8] = { 0 };
+	const int r = open(name, O_RDONLY);
+	const int held = r >= 0 && read_bytes(r, bytes) && !memcmp(bytes, "names", 5);
+	if (r >= 0) close(r);
+	return held;
+}
+
+/* A link to its own directory, as a root's `usr' -> `.' is one, and behind it a directory with a link to a file
+ * by a whole name. Both links are gone through, by a relative name and by a whole one. Asked on every system. */
+static void behind_its_own_directory(const char* cwd)
+{
+	char held[4200], through[4200];
+	snprintf(held, sizeof held, "%s/okm-own.tmp/held", cwd);
+	snprintf(through, sizeof through, "%s/okm-own.tmp/usr/include/linked", cwd);
+	mkdir("okm-own.tmp", 0777);
+	mkdir("okm-own.tmp/include", 0777);
+	const int w = open(held, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+	check(w >= 0 && write(w, "names", 5) == 5, "a file is written");
+	if (w >= 0) close(w);
+	if (symlink(held, "okm-own.tmp/include/linked") != 0 && (errno == EPERM || errno == ENOSYS)) {
+		printf("ok   no links are made here, which was reported\n");
+	} else {
+		check(symlink(".", "okm-own.tmp/usr") == 0, "a link to its own directory is made");
+		check(holds_names("okm-own.tmp/usr/include/linked"), "and what lies behind it is read");
+		check(holds_names(through), "by a whole name as well");
+		unlink("okm-own.tmp/usr");
+		unlink("okm-own.tmp/include/linked");
+	}
+	unlink(held);
+	rmdir("okm-own.tmp/include");
+	rmdir("okm-own.tmp");
+}
+
 int main(void)
 {
 	char cwd[4096];
 	check(getcwd(cwd, sizeof cwd) != 0, "the directory the image runs in is named");
+	behind_its_own_directory(cwd);
 	if (!(cwd[0] && cwd[1] == ':')) {
 		printf("ok   no volume in %s: nothing to ask\n-- failures: %d --\n", cwd, failures);
 		return failures != 0;

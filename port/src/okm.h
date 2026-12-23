@@ -286,6 +286,9 @@ struct okm_at {
  * `dirfd' may be AT_FDCWD. An empty name is accepted only when `empty_ok'. */
 int okm_resolve(int dirfd, const char* path, struct okm_at* at, int empty_ok);
 
+/* What a link leads to, as a name beside the link. okm_fd.c. */
+int okm_link_target(const char* path, const char* target, char* out, size_t cap);
+
 /* Records the absolute name of a directory that has just been opened, so that
  * a name resolved against that descriptor can ascend out of it. A directory
  * whose name is not recorded --- the pool is bounded --- still serves every
