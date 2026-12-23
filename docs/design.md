@@ -7,7 +7,7 @@ How this package is built and why: the details the README points to.
 
 The package states compatible ranges for the packages beneath it: OpenKal ^0.27,
 Linux ^0.28, macOS ^0.25, Windows ^0.24, FreeBSD ^0.3, UEFI ^0.14, DOS ^0.4,
-OpenSBI ^0.11 and the image loader (openkal-ld) ^0.8. A target that
+OpenSBI ^0.11 and the image loader (openkal-ld) ^0.9. A target that
 selects openkal-platform receives the exact versions of its version group; any
 other build receives the newest compatible release, recorded in `mcpp.lock`.
 
