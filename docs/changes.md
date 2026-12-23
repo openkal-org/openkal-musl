@@ -11,6 +11,9 @@ Newest first, as the README kept them before it was shortened; the README states
 - A file made with a mode that may be started may be (`open(path, O_CREAT, 0755)`), where the volume records it.
   The mode was ignored, so a program written by a linker, or copied by `std::filesystem::copy_file`, could not be
   started until something called `chmod`: a package that xlings moved between two mounts by copying had lost it.
+- `symlink` to a directory makes a directory's link where the environment keeps two kinds (`KAL_FS_LINK_DIRECTORY`).
+  On Windows it was a file's: what lay in the directory was reached through it, `stat` of it told of no directory,
+  and `std::filesystem::is_directory` and a walk of the tree passed it by.
 
 ## What 0.31.3 changes
 

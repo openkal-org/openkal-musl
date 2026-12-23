@@ -579,6 +579,38 @@ int main(int argc, char **argv, char **envp) {
 			check(c && a && strcmp(c, a) == 0, "and a name musl's walk answers agrees");
 
 			unlink("okm-probe-link");
+
+			/* A LINK TO A DIRECTORY IS ONE (0.31.4). One environment keeps links of two kinds and was never
+			 * told that the directory's was meant: what lay in the directory was reached through the link, and
+			 * whoever asked what the link leads to was not told of a directory. The content is read beside the
+			 * link, whichever directory the program is in. */
+			mkdir("okm-probe-dir", 0777);
+			mkdir("okm-probe-dir/sub", 0777);
+			close(open("okm-probe-dir/within", O_WRONLY | O_CREAT, 0666));
+			char base[PATH_MAX], whole[PATH_MAX + 16];
+			snprintf(whole, sizeof whole, "%s/okm-probe-dir", realpath(".", base) ? base : "");
+			const struct { const char *content, *link, *within; } dirs[] = {
+				{ "okm-probe-dir", "okm-probe-dirlink", "okm-probe-dirlink/within" },
+				{ whole, "okm-probe-dirlink", "okm-probe-dirlink/within" },
+				{ ".", "okm-probe-dir/self", "okm-probe-dir/self/within" },
+				{ "../../okm-probe-dir", "okm-probe-dir/sub/up", "okm-probe-dir/sub/up/within" },
+			};
+			for (size_t i = 0; i < sizeof dirs / sizeof *dirs; i++) {
+				struct stat to, node;
+				DIR *listed = NULL;
+				const int linked = symlink(dirs[i].content, dirs[i].link) == 0;
+				const int is = linked && stat(dirs[i].link, &to) == 0 && S_ISDIR(to.st_mode)
+				            && lstat(dirs[i].link, &node) == 0 && S_ISLNK(node.st_mode)
+				            && (listed = opendir(dirs[i].link)) != NULL && access(dirs[i].within, F_OK) == 0;
+				if (!is) printf("   a link at %s to %s (errno %d)\n", dirs[i].link, dirs[i].content, errno);
+				check(is, "a link to a directory leads to a directory");
+				if (listed) closedir(listed);
+				check(unlink(dirs[i].link) == 0 && access("okm-probe-dir/within", F_OK) == 0,
+				      "and is removed without what it leads to");
+			}
+			unlink("okm-probe-dir/within");
+			rmdir("okm-probe-dir/sub");
+			rmdir("okm-probe-dir");
 		} else if (errno == ENOSYS || errno == EPERM) {
 			printf("ok:   this volume has no nodes that name others, which it reported\n");
 		} else {

@@ -603,8 +603,18 @@ static syscall_arg_t do_symlink(const char* target, int dirfd, const char* path)
 	struct okm_at at;
 	const syscall_arg_t r = okm_resolve(dirfd, path, &at, 0);
 	if (r) return r;
+	/* One environment keeps links of two kinds, a file's and a directory's, and has to be told which is meant
+	 * when one is made (openkal's fs.h, KAL_FS_LINK_DIRECTORY). This call has no word for it, so what the
+	 * content leads to now says it (0.31.4); a link that leads nowhere yet is a file's. */
+	char there[OKM_MAX_PATH];
+	struct okm_at to;
+	struct kal_node_info info = { .self_size = sizeof info };
+	const int directory = okm_link_target(path, target, there, sizeof there) == 0
+	    && okm_resolve(dirfd, there, &to, 0) == 0
+	    && okm_fs_info(to.base, to.rel, slen(to.rel), 0, KAL_INFO_KIND, &info) == kal_ok
+	    && info.kind == kal_node_directory;
 	const int e = okm_fs_link_create(at.base, at.rel, slen(at.rel),
-	                                 target, slen(target), 0);
+	                                 target, slen(target), directory ? KAL_FS_LINK_DIRECTORY : 0);
 	return e == kal_ok ? 0 : -okm_errno(e);
 }
 

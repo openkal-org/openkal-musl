@@ -843,6 +843,20 @@ int okm_absolute(int dirfd, const char* path, char* out, size_t cap)
 	return join(dir_name(d), path, out, cap);
 }
 
+/* The name a link made at `path' with the content `target' leads to, for `okm_resolve' with the same directory:
+ * the content itself where it starts at a root, and what it names beside the link where it does not. */
+int okm_link_target(const char* path, const char* target, char* out, size_t cap)
+{
+	size_t dir = 0;
+	if (!root_length(target))
+		for (size_t i = 0; path[i]; i++) if (path[i] == '/') dir = i + 1;
+	const size_t n = __builtin_strlen(target);
+	if (dir + n + 1 > cap) return -ENAMETOOLONG;
+	__builtin_memcpy(out, path, dir);
+	__builtin_memcpy(out + dir, target, n + 1);
+	return 0;
+}
+
 static __attribute__((__noinline__)) int null_name_resolved(int dirfd, const char* path)
 {
 	static const char name[] = "/dev/null";
