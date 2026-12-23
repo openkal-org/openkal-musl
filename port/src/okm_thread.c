@@ -69,7 +69,25 @@ struct okm_thread {
  * forgotten. The two are reconciled by waiting later rather than never. */
 static struct okm_thread* okm_done;
 
-static int g_tid = 1;
+/* THE NUMBERS THE C LIBRARY KNOWS CONTEXTS BY, AND WHY THESE BEGIN SO HIGH.
+ *
+ * A lock of musl's holds the number of whoever has it, and takes a context of
+ * the same number for that one: `__tl_lock' goes on as if it had been taken
+ * before, a recursive mutex is entered. So no two contexts of a program may
+ * have one number. The first context's is the environment's for it
+ * (okm_start.c) --- on Linux the process's identifier --- and those this file
+ * starts were counted from 2: a program that started as many threads as its
+ * identifier says had two contexts of one number. Where the thread then ended
+ * before `pthread_create' had it in the list, it walked past the lock its
+ * creator held and unlinked itself from a list it was not in: an access
+ * violation in `__pthread_exit', once in a program's life and rarely, seen in
+ * an image whose process was 2256 (luban-os/xfs, 2026-12-24).
+ *
+ * ⇒ The numbers given here are those from 2^29 on, which no environment gives,
+ * and end below 2^30, where musl's locks keep their flags. They begin again
+ * there: half a thousand million contexts later nothing of the first is left. */
+enum { TID_FIRST = 1 << 29, TID_END = 1 << 30 };
+static int g_tid = TID_FIRST;
 
 static void reap(void)
 {
@@ -137,7 +155,8 @@ int __clone(int (*fn)(void*), void* stack, int flags, void* arg, ...)
 	 * context uses it immediately; the same ordering is obtained by choosing it
 	 * here rather than letting the created context report it. */
 	okm_lock();
-	t->tid = ++g_tid;
+	t->tid = g_tid;
+	if (++g_tid == TID_END) g_tid = TID_FIRST;
 	okm_unlock();
 	if (ptid) *ptid = t->tid;
 

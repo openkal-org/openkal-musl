@@ -15,6 +15,10 @@
  * WHAT IS OBSERVED. Detached threads that end one after another, then the
  * two tables beneath the shared stack in use: a key with a destructor, and a
  * joinable thread's own error value, which is reached through the context table.
+ *
+ * And that no thread has the number the first context is known by, whatever
+ * number the environment gave the process: with one number for two, a lock of
+ * the C library's takes either for its owner (port/src/okm_thread.c).
  */
 #include <errno.h>
 #include <pthread.h>
@@ -50,6 +54,26 @@ static void* keyed(void* arg)
 	pthread_setspecific(key, &destroyed);
 	errno = 7;
 	return (void*)(long)errno;
+}
+
+/* The number the C library knows the calling context by: a mutex that says who
+ * has it holds that. */
+static int number_of_this(void)
+{
+	pthread_mutex_t owned;
+	pthread_mutexattr_t attr;
+	pthread_mutexattr_init(&attr);
+	pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_ERRORCHECK);
+	pthread_mutex_init(&owned, &attr);
+	pthread_mutex_lock(&owned);
+	const int number = owned.__u.__vi[1] & 0x3fffffff;
+	pthread_mutex_unlock(&owned);
+	return number;
+}
+static void* numbered(void* arg)
+{
+	(void)arg;
+	return (void*)(long)number_of_this();
 }
 
 static void pause_briefly(void)
@@ -96,6 +120,18 @@ int main(void)
 	printf("joinable: its error value %ld, destructor ran %d time(s)\n", (long)result, destroyed);
 	if ((long)result != 7) { puts("FAIL: the joinable thread's error value"); ++failures; }
 	if (destroyed != 1) { puts("FAIL: the key's destructor"); ++failures; }
+
+	/* An environment's numbers are small; the threads' begin where those end. */
+	const int first = number_of_this();
+	pthread_t other;
+	void* number = 0;
+	if (pthread_create(&other, 0, numbered, 0) != 0 || pthread_join(other, &number) != 0) {
+		puts("FAIL: the numbered thread did not run");
+		++failures;
+	}
+	printf("numbers: the first context's is %s 2^29, a thread's is %s\n", first > 0 && first < 1 << 29 ? "below" : "NOT below",
+	       (long)number >= 1 << 29 ? "not" : "BELOW IT TOO");
+	if (first <= 0 || first >= 1 << 29 || (long)number < 1 << 29) { puts("FAIL: a thread may have the first context's number"); ++failures; }
 
 	mtp_observe("every observation of the probe held", failures == 0);
 
