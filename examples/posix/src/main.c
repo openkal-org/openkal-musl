@@ -608,6 +608,16 @@ int main(int argc, char **argv, char **envp) {
 				check(unlink(dirs[i].link) == 0 && access("okm-probe-dir/within", F_OK) == 0,
 				      "and is removed without what it leads to");
 			}
+			/* ... AND BEHIND A LINK TO ITS OWN DIRECTORY, AS A ROOT'S `usr' -> `.' IS ONE, a directory with a link to
+			 * a file by a whole name: both links are gone through. */
+			char held[PATH_MAX + 32];
+			snprintf(held, sizeof held, "%s/within", whole);
+			const int two = symlink(".", "okm-probe-dir/usr") == 0 && symlink(held, "okm-probe-dir/sub/linked") == 0;
+			check(two && access("okm-probe-dir/usr/sub/linked", F_OK) == 0,
+			      "what lies behind a link to its own directory is reached");
+			unlink("okm-probe-dir/sub/linked");
+			unlink("okm-probe-dir/usr");
+
 			unlink("okm-probe-dir/within");
 			rmdir("okm-probe-dir/sub");
 			rmdir("okm-probe-dir");
