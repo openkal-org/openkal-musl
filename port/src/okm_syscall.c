@@ -403,6 +403,15 @@ static syscall_arg_t do_openat(int dirfd, const char* path, int flags, int mode)
 	return fd;
 }
 
+/* A RENAME THE ENVIRONMENT COULD DO ONLY BY COPYING (0.31.3) is openkal's
+ * kal_err_not_supported: another volume, or a directory of what lies below in one
+ * whose changes are kept apart. EXDEV is the word for both on which `mv' and the
+ * C++ library copy; it was reported as an operation this system does not have. */
+static int rename_errno(int e)
+{
+	return e == kal_err_not_supported ? EXDEV : okm_errno(e);
+}
+
 /* --- enquiry --------------------------------------------------------------- */
 
 static void fill_kstat(const struct kal_node_info* in, struct kstat* out)
@@ -446,8 +455,13 @@ static void fill_kstat(const struct kal_node_info* in, struct kstat* out)
 	out->st_mtime_nsec = (kal_i64)(in->modified_ns % 1000000000u);
 	out->st_atime_sec  = out->st_mtime_sec;
 	out->st_atime_nsec = out->st_mtime_nsec;
-	out->st_ctime_sec  = out->st_mtime_sec;
-	out->st_ctime_nsec = out->st_mtime_nsec;
+	/* WHEN THE ENVIRONMENT LAST CHANGED THE NODE (0.31.3, openkal 0.27.4), which no
+	 * program sets: a file rewritten and given its former modification time is told
+	 * by it, as `git' and a backup rely upon. Where it is not told, the
+	 * modification time, as before. */
+	const kal_u64 changed = (in->present & KAL_INFO_CHANGED) ? in->changed_ns : in->modified_ns;
+	out->st_ctime_sec  = (kal_i64)(changed / 1000000000u);
+	out->st_ctime_nsec = (kal_i64)(changed % 1000000000u);
 	out->st_uid = 1000; out->st_gid = 1000;
 
 	/* THE IDENTITY WAS A CONSTANT, SO EVERY FILE WAS THE SAME FILE.
@@ -480,7 +494,7 @@ static syscall_arg_t do_fstat(int fd, struct kstat* st)
 	if (d->kind == OKM_NULL) { null_kstat(st); return 0; }
 	struct kal_node_info info = { .self_size = sizeof info };
 	if (d->kind == OKM_FILE) {
-		const int e = okm_fs_file_info(d->file, KAL_INFO_ALL, &info);
+		const int e = okm_fs_file_info(d->file, KAL_INFO_ALL | KAL_INFO_CHANGED, &info);
 		if (e != kal_ok) return -okm_errno(e);
 	} else if (d->kind == OKM_DIR) {
 		/* A DIRECTORY IS ASKED ABOUT BY ITS OWN NAME, ".", which openkal
@@ -492,7 +506,7 @@ static syscall_arg_t do_fstat(int fd, struct kstat* st)
 		 * the two different every time (measured: clangd's owned module cache
 		 * refused every directory of an ok image). An implementation that does
 		 * not answer the name is answered as before. */
-		const int e = okm_fs_info(d->dir, ".", 1, 0, KAL_INFO_ALL, &info);
+		const int e = okm_fs_info(d->dir, ".", 1, 0, KAL_INFO_ALL | KAL_INFO_CHANGED, &info);
 		if (e != kal_ok || info.kind != kal_node_directory) {
 			for (unsigned i = 0; i < sizeof info; i++) ((char*)&info)[i] = 0;
 			info.self_size = sizeof info;
@@ -589,7 +603,7 @@ static syscall_arg_t do_fstatat(int dirfd, const char* path, struct kstat* st, i
 	 * `kal_fs_info' takes the choice. */
 	struct kal_node_info info = { .self_size = sizeof info };
 	const kal_uintptr how = (flag & AT_SYMLINK_NOFOLLOW) ? KAL_FS_NO_RESOLVE : 0;
-	const int e = okm_fs_info(at.base, at.rel, at.len, how, KAL_INFO_ALL, &info);
+	const int e = okm_fs_info(at.base, at.rel, at.len, how, KAL_INFO_ALL | KAL_INFO_CHANGED, &info);
 	if (e != kal_ok) return -okm_errno(e);
 	if (info.kind == kal_node_absent) return -ENOENT;
 	fill_kstat(&info, st);
@@ -1884,7 +1898,8 @@ static __attribute__((__noinline__)) syscall_arg_t do_scratch_call(
 		 * the test and the rename are one act, as the kernel's are. A volume
 		 * that cannot do it answers kal_err_not_supported, which is EINVAL
 		 * here, the kernel's answer for a flag the file system does not
-		 * support. openkal has no exchange, and the flag cannot be composed
+		 * support; where the volume claims it the same answer is the one of a
+		 * rename that needs a copy, EXDEV (below). openkal has no exchange, and the flag cannot be composed
 		 * above it without a moment in which one name is missing; it is
 		 * refused with EINVAL, as is every other bit and every combination
 		 * the kernel refuses. */
@@ -1904,12 +1919,12 @@ static __attribute__((__noinline__)) syscall_arg_t do_scratch_call(
 			const int e = okm_fs_rename_flags(from->base, from->rel, slen(from->rel),
 			                                  to->base, to->rel, slen(to->rel),
 			                                  KAL_RENAME_NO_REPLACE);
-			if (e == kal_err_not_supported) return -EINVAL;
-			return e == kal_ok ? 0 : -okm_errno(e);
+			if (e == kal_err_not_supported && !(okm_fs_props(to->base) & KAL_FS_PROP_RENAME_NO_REPLACE)) return -EINVAL;
+			return -rename_errno(e);
 		}
 		const int e = okm_fs_rename(from->base, from->rel, slen(from->rel),
 		                            to->base, to->rel, slen(to->rel));
-		return e == kal_ok ? 0 : -okm_errno(e);
+		return -rename_errno(e);
 	}
 #ifdef SYS_rename
 	case SYS_rename: {
@@ -1921,7 +1936,7 @@ static __attribute__((__noinline__)) syscall_arg_t do_scratch_call(
 		if (r) return r;
 		const int e = okm_fs_rename(from->base, from->rel, slen(from->rel),
 		                            to->base, to->rel, slen(to->rel));
-		return e == kal_ok ? 0 : -okm_errno(e);
+		return -rename_errno(e);
 	}
 #endif
 	/* A SECOND NAME FOR A FILE (0.29.0), over kal_fs_hard_link (openkal
@@ -2329,7 +2344,8 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 		out->size = (uint64_t)st.st_size;
 		out->blocks = (uint64_t)st.st_blocks;
 		out->mtime.sec = st.st_mtime_sec; out->mtime.nsec = (uint32_t)st.st_mtime_nsec;
-		out->atime = out->ctime = out->btime = out->mtime;
+		out->ctime.sec = st.st_ctime_sec; out->ctime.nsec = (uint32_t)st.st_ctime_nsec;
+		out->atime = out->btime = out->mtime;
 		return 0;
 	}
 #endif

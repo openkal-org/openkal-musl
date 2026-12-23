@@ -212,6 +212,34 @@ int main(int argc, char **argv, char **envp) {
 	check(access(name, F_OK) != 0 && errno == ENOENT, "the old name is gone, and says so");
 	check(unlink("okm-probe2.tmp") == 0, "the new name is removed");
 
+	/* A rename that needs a copy is EXDEV, on which a program copies (0.31.3):
+	 * observed where another volume is at hand, as /dev/shm is on Linux. */
+	{
+		struct stat here, there;
+		if (stat(".", &here) == 0 && stat("/dev/shm", &there) == 0 && here.st_dev != there.st_dev) {
+			close(open("okm-xdev.tmp", O_CREAT | O_WRONLY | O_TRUNC, 0644));
+			errno = 0;
+			check(rename("okm-xdev.tmp", "/dev/shm/okm-xdev.tmp") == -1 && errno == EXDEV,
+			      "a rename to another volume is EXDEV");
+			check(unlink("okm-xdev.tmp") == 0, "and the file is where it was");
+		}
+	}
+
+	/* The change time is the environment's own (0.31.3): it is not the modification
+	 * time a program sets. An implementation that is not told it answers with the
+	 * modification time; Linux's and macOS's are told. */
+	{
+		struct utsname u;
+		struct stat s;
+		const struct timespec long_ago[2] = { { 1000000000, 0 }, { 1000000000, 0 } };
+		close(open("okm-ctime.tmp", O_CREAT | O_WRONLY | O_TRUNC, 0644));
+		const int told = uname(&u) == 0 && (!strcmp(u.sysname, "Linux") || !strcmp(u.sysname, "Darwin"));
+		check(utimensat(AT_FDCWD, "okm-ctime.tmp", long_ago, 0) == 0 && stat("okm-ctime.tmp", &s) == 0
+		      && s.st_mtime == 1000000000 && (s.st_ctime > 1700000000 || (!told && s.st_ctime == s.st_mtime)),
+		      "a file given an old modification time says when it was changed");
+		unlink("okm-ctime.tmp");
+	}
+
 	/* renameat2: a flag is done by its meaning or refused, never ignored
 	 * (0.22.4; until then both flags were read as none, and the second
 	 * name's file was lost). The kernel's numbers: RENAME_NOREPLACE 1,
