@@ -463,6 +463,30 @@ int main(int argc, char **argv, char **envp) {
 		check(realpath("okm-probe-absent", absent) == 0 && errno == ENOENT, "realpath of an absent name reports ENOENT");
 		check(realpath("/dev/null", null_name) && strcmp(null_name, "/dev/null") == 0, "realpath of /dev/null is /dev/null");
 
+		/* AND OF A NAME THAT IS ABSOLUTE, WITH COMPONENTS TO TAKE AWAY
+		 * (0.31.3). Beneath a volume each of these was taken for a name of
+		 * the current directory. */
+		{
+			char here[PATH_MAX], spelled[PATH_MAX + 64], again[PATH_MAX];
+			int same = realpath(".", here) != 0;
+			mkdir("okm-probe-dir", 0777);
+			const char *const forms[] = { "%s/", "%s/.", "%s/okm-probe-dir/..", "%s//okm-probe-dir/../" };
+			for (size_t i = 0; same && i < sizeof forms / sizeof *forms; i++) {
+				snprintf(spelled, sizeof spelled, forms[i], here);
+				same = realpath(spelled, again) && strcmp(again, here) == 0;
+				if (!same) printf("   realpath of %s: %s\n", spelled, again);
+			}
+			check(same, "an absolute directory is itself with a separator, `.' or `..' after it");
+			snprintf(spelled, sizeof spelled, "%s/okm-probe-dir/../okm-link-target.tmp", here);
+			check(direct_ok && realpath(spelled, again) && strcmp(again, direct) == 0, "and so is a file named through `..'");
+			if (here[1] == ':') {
+				snprintf(spelled, sizeof spelled, "%s/", here);
+				for (char *c = spelled; *c; c++) if (*c == '/') *c = '\\';
+				check(realpath(spelled, again) && strcmp(again, here) == 0, "and in the spelling of the environment");
+			}
+			rmdir("okm-probe-dir");
+		}
+
 		unlink("okm-probe-link");
 		const int made = symlink("okm-link-target.tmp", "okm-probe-link");
 		if (made == 0) {

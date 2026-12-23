@@ -2,6 +2,15 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.31.3 changes
+
+`realpath`, and `std::filesystem::canonical` through it, answer for every name beneath a volume
+(`C:/...`). A name with a `.`, a `..` or a separator at its end went to musl's walk, whose one root is
+`/`: it was taken for a name of the current directory, and the answer was `C:/here/C:/a`, or none.
+libgit2 resolves the directory of each repository with a separator at its end, so no repository could
+be opened or made in an image on Windows. What stands before a `..` is resolved, links followed, and its
+last component taken away; a `.` and a separator at the end say that a directory stands before them.
+
 ## What 0.31.2 changes
 
 An image places further images with openkal-ld ^0.9 (openkal-image 0.9.0), whose reader knows the

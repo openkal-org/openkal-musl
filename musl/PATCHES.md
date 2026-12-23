@@ -171,8 +171,10 @@ the answer for an open file, and only it can give it in one question.
 openkal 0.23 asks it (`kal_fs_resolved_name`). `port/src/okm_realpath.c`
 answers a name with no `.` or `..` component and no separator at the end ---
 for those, resolving lexically and following links agree --- on a volume that
-states `KAL_FS_PROP_RESOLVED_NAME`, and the null device's name with itself;
-for anything else it answers zero, and the walk below runs unchanged.
+states `KAL_FS_PROP_RESOLVED_NAME`, the null device's name with itself, and every
+name beneath a volume (`C:/...`), which the walk below would take for a name of
+the current directory (0.31.3); for anything else it answers zero, and the walk
+runs unchanged.
 
 ## Not changed: the five excluded sources
 
