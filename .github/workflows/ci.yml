@@ -792,6 +792,7 @@ jobs:
         run: |
           bash tools/run-probe.sh examples/threads-detached threads-detached
           grep -q 'detached: 8 started, 8 ended' examples/threads-detached/run.log
+          grep -q "numbers: the first context's is below 2^29, a thread's is not" examples/threads-detached/run.log
 
       # A CONTEXT IS TOLD WHERE IT STANDS, AND ANOTHER THREAD IS STILL REFUSED.
       #

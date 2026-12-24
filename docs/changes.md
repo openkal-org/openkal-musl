@@ -2,6 +2,14 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.31.5 changes
+
+A thread never has the number the first context is known by. Threads were counted from 2 and the first context has the
+environment's number, on Linux the process's identifier: a program that had started as many threads as its identifier
+says had two contexts of one number, and a lock of the C library's took one for the other. A thread that ended at that
+moment before its creator had it in the list of threads was an access violation in `__pthread_exit`; a recursive mutex
+of the first context's could be entered by that thread. Threads are numbered from 2^29.
+
 ## What 0.31.4 changes (openkal 0.27.4)
 
 - `rename` that needs a copy is `EXDEV`: another volume, or a directory of what lies below in one whose changes
