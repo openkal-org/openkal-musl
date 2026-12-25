@@ -6,4 +6,4 @@
 #include "okm.h"
 #include "okm_stat.h"
 
-__attribute__((__visibility__("hidden"))) void __okm_prof_init(void) {}
+void __okm_counters(enum okm_event what) { (void)what; }

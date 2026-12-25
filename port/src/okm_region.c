@@ -95,6 +95,7 @@ static long find(uintptr_t addr)
 
 static int record(struct range r)
 {
+	OKM_USES(mappings);
 	if (g_count == g_cap) {
 		const size_t cap = g_cap ? g_cap * 2 : 256;
 		struct range* n = kal_alloc(cap * sizeof *n, _Alignof(struct range));
@@ -127,6 +128,20 @@ long okm_region_map(size_t len)
 	okm_stat_add(OKM_STAT_REGION_RESERVES, 1);
 	okm_stat_add(OKM_STAT_REGION_RESERVED, size);
 	return (long)(uintptr_t)p;
+}
+
+/* What the image mapped and did not unmap goes where it is closed. */
+void __okm_mappings(enum okm_event what)
+{
+	if (what != OKM_LEAVES) return;
+	okm_map_leave();
+	while (g_count) {
+		const struct range r = g_ranges[--g_count];
+		if (!okm_from_snapshot((void*)r.base)) kal_region_release((void*)r.base, r.size);
+	}
+	if (g_ranges) okm_kal_free(g_ranges, g_cap * sizeof *g_ranges, _Alignof(struct range));
+	g_ranges = 0;
+	g_cap = 0;
 }
 
 /* The part of [addr, addr+len) that lies in range `r', in whole pages. */

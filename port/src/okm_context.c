@@ -33,23 +33,42 @@
  */
 #include "okm.h"
 #include "okm_opt.h"
+#include "okm_stat.h"
 
 #include <stdint.h>
 
-/* One entry per live context. The bound is fixed and exhaustion is refused
- * rather than grown around: growing it would mean allocating, and this table is
- * what the allocator needs in order to run. */
-#define OKM_CONTEXTS 512
+/* ONE ENTRY PER LIVE CONTEXT, AS MANY AS THERE ARE (0.32.0). The table was one
+ * array of 512 entries and the 513th context ended the program: a program of a
+ * system whose threads use an image has as many as it likes. It grows by a new
+ * table of twice the size, from the environment and not from the allocator, which
+ * needs this table to run.
+ *
+ * WHO READS AND WHO WRITES. A context looks up itself and nobody else, on every
+ * use of its error value, so a lookup takes no lock and writes nothing. An entry
+ * is made, changed and withdrawn under one, by the context it is of: another may
+ * be making the next table of this one, and what was written to an entry it had
+ * copied would be lost. A table that was replaced stays where it is, whole, for a
+ * reader that has it in hand: what is in it is what the new one began with, and
+ * all of them together are smaller than the last. */
+#define OKM_FIRST 256        /* entries of the first table; a power of two */
 
 struct okm_slot {
-	volatile kal_uintptr key;    /* 0 free, ~0 retired, else key_of(the identity) */
+	volatile kal_uintptr key;    /* 0 free, ~0 withdrawn, else key_of(the identity) */
 	uintptr_t            tp;     /* what musl's __get_tp() answers */
-	void*                self;   /* what this port's own thread record is */
+	void*                self;   /* what this port's own record of it is */
+};
+struct okm_table {
+	struct okm_slot* slot;
+	unsigned         mask;       /* the entries, less one */
+	unsigned         used;       /* those that are not free; under the lock */
 };
 
-static struct okm_slot g_slots[OKM_CONTEXTS];
+static struct okm_slot   g_first_slot[OKM_FIRST];
+static struct okm_table  g_first = { g_first_slot, OKM_FIRST - 1, 0 };
+static struct okm_table* g_table = &g_first;
+static volatile kal_u32  g_table_lock;
 
-#define OKM_RETIRED ((kal_uintptr)-1)
+#define OKM_WITHDRAWN ((kal_uintptr)-1)
 
 /* Zero is this table's word for "this entry is free", so an implementation
  * that answered zero for a context would have that context's entry read as
@@ -81,92 +100,143 @@ static unsigned start_at(kal_uintptr key)
 	 * status 1 under DOSBox Staging; the same program unoptimised returned 7).
 	 * Where the word is sixty-four bits the value is the one it always was. */
 	const uint64_t h = (uint64_t)key * 0x9E3779B97F4A7C15ull;
-	return (unsigned)((h >> 32) & (OKM_CONTEXTS - 1));
+	return (unsigned)(h >> 32);
 }
 
-static struct okm_slot* find(kal_uintptr me, int create)
+/* At most half of a table is used, so a search ends at a free entry. */
+static struct okm_slot* find(kal_uintptr me)
 {
-	unsigned i = start_at(me);
-	struct okm_slot* free_slot = 0;
-	for (unsigned n = 0; n < OKM_CONTEXTS; n++, i = (i + 1) & (OKM_CONTEXTS - 1)) {
-		const kal_uintptr k = __atomic_load_n(&g_slots[i].key, __ATOMIC_ACQUIRE);
-		if (k == me) return &g_slots[i];
-		if (k == 0) {
-			/* The end of this probe sequence: nothing beyond it can hold this
-			 * key, so an entry that is looked up and not found stops here. */
-			if (!create) return 0;
-			if (!free_slot) free_slot = &g_slots[i];
-			break;
-		}
-		if (k == OKM_RETIRED && !free_slot) free_slot = &g_slots[i];
+	const struct okm_table* t = __atomic_load_n(&g_table, __ATOMIC_ACQUIRE);
+	struct okm_slot* const slot = t->slot;
+	for (unsigned i = start_at(me) & t->mask;; i = (i + 1) & t->mask) {
+		const kal_uintptr k = __atomic_load_n(&slot[i].key, __ATOMIC_ACQUIRE);
+		if (k == me) return &slot[i];
+		if (k == 0) return 0;
 	}
-	if (!create) return 0;
-	if (!free_slot) return 0;
-	kal_uintptr expected = __atomic_load_n(&free_slot->key, __ATOMIC_RELAXED);
-	if (expected == me) return free_slot;
-	if (expected != 0 && expected != OKM_RETIRED) return 0;
-	if (!__atomic_compare_exchange_n(&free_slot->key, &expected, me, 0,
-	                                 __ATOMIC_ACQ_REL, __ATOMIC_RELAXED))
-		return 0;
-	return free_slot;
 }
 
-/* Whether anything has been recorded yet. Before the first context registers,
- * an enquiry that finds nothing is the ordinary state and zero is the right
- * answer. Afterwards it is not: a context that reaches this without having
- * registered is a context whose C library will read its own state through a
- * null pointer, several frames away, and the report will name the dereference
- * rather than the absence. */
-static volatile int g_recorded;
+static void put_in(struct okm_table* t, kal_uintptr key, uintptr_t tp, void* self)
+{
+	unsigned i = start_at(key) & t->mask;
+	while (t->slot[i].key != 0 && t->slot[i].key != OKM_WITHDRAWN) i = (i + 1) & t->mask;
+	if (t->slot[i].key == 0) t->used++;
+	t->slot[i].tp = tp;
+	t->slot[i].self = self;
+	__atomic_store_n(&t->slot[i].key, key, __ATOMIC_RELEASE);
+}
+
+/* Room for one more, or 0. */
+static struct okm_table* roomy(void)
+{
+	struct okm_table* const now = g_table;
+	const unsigned entries = now->mask + 1;
+	if ((now->used + 1) * 2 <= entries) return now;
+	const kal_uintptr bytes = sizeof(struct okm_table) + 2 * (kal_uintptr)entries * sizeof(struct okm_slot);
+	struct okm_table* const next = __okm_kept(bytes, 16);
+	if (!next) return 0;
+	next->slot = (struct okm_slot*)(next + 1);
+	next->mask = 2 * entries - 1;
+	for (unsigned i = 0; i < entries; i++) {
+		const struct okm_slot* const s = &now->slot[i];
+		if (s->key != 0 && s->key != OKM_WITHDRAWN) put_in(next, s->key, s->tp, s->self);
+	}
+	__atomic_store_n(&g_table, next, __ATOMIC_RELEASE);
+	return next;
+}
+
+static void record(kal_uintptr me, uintptr_t tp, void* self)
+{
+	okm_mutex_lock(&g_table_lock, OKM_STAT_FUTEX_WAITS);
+	struct okm_slot* const s = find(me);
+	struct okm_table* const t = s ? 0 : roomy();
+	if (s) { s->tp = tp; s->self = self; }
+	else if (t) put_in(t, me, tp, self);
+	okm_mutex_unlock(&g_table_lock);
+	if (s || t) return;
+	static const char m[] = "openkal-musl: no memory to record another execution context\n";
+	kal_abort(m, sizeof m - 1);
+}
+
+/* AN ENTRY IN THE MIDDLE IS WITHDRAWN AND NOT FREED: a search must walk past it
+ * to one placed beyond it by an earlier collision. With nothing beyond it, it is
+ * free, and so are those before it that were withdrawn --- so that a program
+ * whose threads come and go is left with no entries of theirs to walk past. */
+static void withdraw(kal_uintptr me)
+{
+	okm_mutex_lock(&g_table_lock, OKM_STAT_FUTEX_WAITS);
+	struct okm_table* const t = g_table;
+	struct okm_slot* const s = find(me);
+	if (s) {
+		s->tp = 0;
+		s->self = 0;
+		__atomic_store_n(&s->key, OKM_WITHDRAWN, __ATOMIC_RELEASE);
+		unsigned i = (unsigned)(s - t->slot);
+		while (t->slot[i].key == OKM_WITHDRAWN && t->slot[(i + 1) & t->mask].key == 0) {
+			__atomic_store_n(&t->slot[i].key, 0, __ATOMIC_RELEASE);
+			t->used--;
+			i = (i - 1) & t->mask;
+		}
+	}
+	okm_mutex_unlock(&g_table_lock);
+}
+
+/* Whether the library is up. Before the first context is recorded an enquiry
+ * that finds nothing is the ordinary state, and zero is the right answer;
+ * afterwards a context without an entry is one this library did not start, and it
+ * is given what one needs (okm_adopt.c). */
+static volatile int g_up;
+
+void __okm_contexts_up(void) { __atomic_store_n(&g_up, 1, __ATOMIC_RELEASE); }
 
 uintptr_t __okm_get_tp(void)
 {
-	struct okm_slot* s = find(key_of(OKM_CONTEXT_ID()), 0);
-	if (s) return s->tp;
-	if (__atomic_load_n(&g_recorded, __ATOMIC_ACQUIRE)) {
-		static const char m[] =
-			"openkal-musl: this execution context has no per-context state --- "
-			"the implementation's kal_task_current did not answer the same value "
-			"here as it did when the context started\n";
-		kal_abort(m, sizeof m - 1);
-	}
-	return 0;
+	OKM_USES(contexts);
+	const struct okm_slot* const s = find(key_of(OKM_CONTEXT_ID()));
+	if (__builtin_expect(s != 0, 1)) return s->tp;
+	return __atomic_load_n(&g_up, __ATOMIC_ACQUIRE) ? __okm_adopt() : 0;
+}
+
+uintptr_t __okm_held_tp(void)
+{
+	const struct okm_slot* const s = find(key_of(OKM_CONTEXT_ID()));
+	return s ? s->tp : 0;
 }
 
 void __okm_set_tp(uintptr_t value)
 {
-	struct okm_slot* s = find(key_of(OKM_CONTEXT_ID()), 1);
-	if (!s) {
-		static const char m[] =
-			"openkal-musl: more execution contexts than this port can record\n";
-		kal_abort(m, sizeof m - 1);
-	}
-	s->tp = value;
-	__atomic_store_n(&g_recorded, 1, __ATOMIC_RELEASE);
+	const kal_uintptr me = key_of(OKM_CONTEXT_ID());
+	const struct okm_slot* const s = find(me);
+	record(me, value, s ? s->self : 0);
+	__okm_contexts_up();
 }
 
 void* __okm_get_self(void)
 {
-	struct okm_slot* s = find(key_of(OKM_CONTEXT_ID()), 0);
+	const struct okm_slot* const s = find(key_of(OKM_CONTEXT_ID()));
 	return s ? s->self : 0;
 }
 
 void __okm_set_self(void* value)
 {
-	struct okm_slot* s = find(key_of(OKM_CONTEXT_ID()), 1);
+	okm_mutex_lock(&g_table_lock, OKM_STAT_FUTEX_WAITS);
+	struct okm_slot* const s = find(key_of(OKM_CONTEXT_ID()));
 	if (s) s->self = value;
+	okm_mutex_unlock(&g_table_lock);
 }
 
-/* Called as the last thing a context does, so that the identity may be reused.
- * An entry is retired rather than freed: a later lookup must be able to walk
- * past it to reach one placed beyond it by an earlier collision. */
-void __okm_release_context(void)
+/* Called as the last thing a context does here, so that the identity may be reused. */
+void __okm_release_context(void) { withdraw(key_of(OKM_CONTEXT_ID())); }
+
+/* IN A COPY OF THE PROGRAM (okm_fork.c) THERE IS ONE CONTEXT, the calling one, with
+ * the state of the one that asked for the copy and an identity that may be another.
+ * The others' entries came with the copy, and the lock as it was then. */
+void __okm_contexts_copied(uintptr_t tp, void* self)
 {
-	struct okm_slot* s = find(key_of(OKM_CONTEXT_ID()), 0);
-	if (!s) return;
-	s->tp = 0;
-	s->self = 0;
-	__atomic_store_n(&s->key, OKM_RETIRED, __ATOMIC_RELEASE);
+	struct okm_table* const t = g_table;
+	for (unsigned i = 0; i <= t->mask; i++) t->slot[i] = (struct okm_slot){ 0 };
+	t->used = 0;
+	g_table_lock = 0;
+	record(key_of(OKM_CONTEXT_ID()), tp, self);
 }
 
 /* THE CONTEXT OF A SNAPSHOT'S INITIALISERS, BECOME THE CALLING ONE (0.27.0).
@@ -175,19 +245,11 @@ void __okm_release_context(void)
  * from it runs that record on its own first context. */
 void __okm_rebind_context(kal_uintptr from)
 {
-	struct okm_slot* was = find(key_of(from), 0);
+	const struct okm_slot* const was = find(key_of(from));
 	if (!was) return;
 	const uintptr_t tp = was->tp;
 	void* const self = was->self;
-	was->tp = 0;
-	was->self = 0;
-	__atomic_store_n(&was->key, OKM_RETIRED, __ATOMIC_RELEASE);
-	struct okm_slot* now = find(key_of(OKM_CONTEXT_ID()), 1);
-	if (!now) {
-		static const char m[] = "openkal-musl: more execution contexts than this port can record\n";
-		kal_abort(m, sizeof m - 1);
-	}
-	now->tp = tp;
-	now->self = self;
-	__atomic_store_n(&g_recorded, 1, __ATOMIC_RELEASE);
+	withdraw(key_of(from));
+	record(key_of(OKM_CONTEXT_ID()), tp, self);
+	__okm_contexts_up();
 }

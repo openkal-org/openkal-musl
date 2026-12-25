@@ -185,6 +185,7 @@ static void backed_part_free(void *addr, size_t size)
 int _mi_prim_alloc(void* hint_addr, size_t size, size_t try_alignment, bool commit,
                    bool allow_large, bool* is_large, bool* is_zero, void** addr)
 {
+	OKM_USES(allocator);
 	(void)hint_addr; (void)allow_large;
 	*is_large = false;
 	size = whole(size);
@@ -353,39 +354,19 @@ bool _mi_prim_random_buf(void* buf, size_t buf_len)
 {
 	/* The weak randomness mimalloc falls back on while a snapshot's
 	 * initialisers run is made strong when a program starts from it
-	 * (__okm_malloc_start). */
+	 * (`resumes'). */
 	if (sealing() || !kal_random_fill) return false;
 	return kal_random_fill(buf, buf_len) == kal_ok;
 }
 
-/* THE END OF A THREAD, through a key of the thread's record whose destructor
- * musl runs when the thread ends --- upstream's own arrangement for a C library
- * with POSIX threads. The thread's heap is given back there. */
-static _Atomic(pthread_key_t) g_done_key = MI_ATOMIC_VAR_INIT(MI_PTHREAD_KEY_INVALID);
-
-static void thread_ends(void* value)
-{
-	if (value != NULL) _mi_thread_done((mi_theap_t*)value);
-}
-
-void _mi_prim_thread_init_auto_done(void)
-{
-	pthread_key_t key;
-	if (pthread_key_create(&key, &thread_ends) == 0)
-		mi_atomic_store_release(&g_done_key, key);
-}
-
-void _mi_prim_thread_done_auto_done(void)
-{
-	pthread_key_t key = mi_atomic_exchange_relaxed(&g_done_key, MI_PTHREAD_KEY_INVALID);
-	if (key != MI_PTHREAD_KEY_INVALID) pthread_key_delete(key);
-}
-
-void _mi_prim_thread_associate_default_theap(mi_theap_t* theap)
-{
-	pthread_key_t key = mi_atomic_load_relaxed(&g_done_key);
-	if (key != MI_PTHREAD_KEY_INVALID) pthread_setspecific(key, theap);
-}
+/* THE END OF A THREAD IS TOLD THE ALLOCATOR LAST (0.32.0, `__okm_allocator' below):
+ * after the destructors of the thread's keys and of its own objects, which free, and may
+ * allocate. Upstream hears of it through a key of its own, whose destructor ran before
+ * those of the program's keys: the first of them to allocate made the thread a second
+ * heap, which ended in a second pass. */
+void _mi_prim_thread_init_auto_done(void) {}
+void _mi_prim_thread_done_auto_done(void) {}
+void _mi_prim_thread_associate_default_theap(mi_theap_t* theap) { (void)theap; }
 
 bool _mi_prim_thread_is_in_threadpool(void) { return false; }
 
@@ -405,12 +386,6 @@ bool _mi_allocator_init(const char** message)
 
 void _mi_allocator_done(void) {}
 
-/* THE PROCESS'S START AND END. Upstream starts the allocator from a constructor
- * of priority 101. Here it is started by the C library (okm_start.c,
- * `__okm_malloc_init'), at the end of the library's own start: on one object
- * format initialisers run before the program's entry and in the order their
- * objects were linked (port/src/mach), so a constructor could run before the
- * C library it calls is up. The end is a destructor, which runs from `exit'. */
 /* WHAT THE ALLOCATOR KEEPS, BY THE PROGRAM'S RESOURCE PREFERENCE (0.27.0;
  * openkal 0.23, mcpp design 2026-11-03 part 4 §16): memory a heap no longer
  * uses is given back after mimalloc's own delay (10 ms) when balanced, after a
@@ -440,7 +415,7 @@ static long okm_arena_reserve(void)
 	return regions() ? 1024 * 1024 : 16 * 1024;
 }
 
-__attribute__((__visibility__("hidden"))) void __okm_malloc_init(void)
+static void begins(void)
 {
 	/* Not while a snapshot's initialisers run: the start supplies it (below). */
 	if (!sealing()) okm_malloc_preference();
@@ -455,7 +430,7 @@ __attribute__((__visibility__("hidden"))) void __okm_malloc_init(void)
 /* A PROGRAM STARTED FROM A SNAPSHOT (0.27.0, okm_start.c): the randomness the
  * initialisers ran without is drawn now, as mimalloc draws it again where it
  * started weakly, and the arena is reserved at its own size again. */
-__attribute__((__visibility__("hidden"))) void __okm_malloc_start(void)
+static void resumes(void)
 {
 	mi_option_set(mi_option_arena_reserve, okm_arena_reserve());
 	okm_malloc_preference();
@@ -471,7 +446,33 @@ __attribute__((__visibility__("hidden"))) void __okm_malloc_start(void)
 	}
 }
 
-__attribute__((__destructor__)) static void okm_malloc_done(void)
+/* THE ALLOCATOR AS A PART OF THE LIBRARY (port/src/okm_parts.h). Upstream starts it from a
+ * constructor of priority 101 and ends it from a destructor; here it begins at the end of
+ * the library's own start, before any initialiser of the program, on every object format
+ * alike. Where the image it is in is closed, all its memory is given back, which upstream
+ * has an option for: what a plugin allocated is the plugin's, and goes with it. */
+void __okm_allocator(enum okm_event what)
 {
-	_mi_auto_process_done();
+	switch (what) {
+	case OKM_STARTS:
+	case OKM_SEALED:      begins(); break;
+	case OKM_RESUMED:     resumes(); break;
+	case OKM_THREAD_ENDS: mi_thread_done(); break;
+	case OKM_LEAVES:
+		mi_option_enable(mi_option_destroy_on_exit);
+		_mi_auto_process_done();
+		break;
+	/* The process takes its memory with it: there is something to do for a program that
+	 * asked for the allocator's report. */
+	case OKM_DONE:
+		if (mi_option_is_enabled(mi_option_show_stats) || mi_option_is_enabled(mi_option_verbose))
+			_mi_auto_process_done();
+		break;
+	default:              break;
+	}
 }
+
+/* A program that is no image ends by the C library's own `exit', which runs this. */
+#if !OKM_IMAGE
+__attribute__((__destructor__)) static void okm_malloc_done(void) { __okm_allocator(OKM_DONE); }
+#endif

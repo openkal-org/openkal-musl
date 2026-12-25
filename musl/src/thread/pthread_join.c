@@ -20,6 +20,7 @@ static int __pthread_timedjoin_np(pthread_t t, void **res, const struct timespec
 	__pthread_setcancelstate(cs, 0);
 	if (r == ETIMEDOUT || r == EINVAL) return r;
 	__tl_sync(t);
+	__okm_context_over(t->okm_context);
 	if (res) *res = t->result;
 	if (t->map_base) __munmap(t->map_base, t->map_size);
 	return 0;

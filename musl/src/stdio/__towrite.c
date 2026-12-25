@@ -2,6 +2,7 @@
 
 int __towrite(FILE *f)
 {
+	OKM_USES(streams);
 	f->mode |= f->mode-1;
 	if (f->flags & F_NOWR) {
 		f->flags |= F_ERR;

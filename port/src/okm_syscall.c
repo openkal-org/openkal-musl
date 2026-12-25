@@ -2458,14 +2458,7 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 #endif
 	case SYS_fchmodat: return do_chmod((int)a1, (const char*)a2, (mode_t)a3);
 
-	case SYS_getcwd: {
-		const char* p = okm_cwd_path();
-		const size_t n = slen(p) + 1;
-		if ((size_t)a2 < n) return -ERANGE;
-		char* out = (char*)a1;
-		for (size_t i = 0; i < n; i++) out[i] = p[i];
-		return (syscall_arg_t)n;
-	}
+	case SYS_getcwd: return okm_cwd_report((char*)a1, (size_t)a2);
 	case SYS_chdir:  return okm_chdir(AT_FDCWD, (const char*)a1);
 	case SYS_fchdir: return okm_chdir((int)a1, 0);
 
@@ -2552,9 +2545,10 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 		 * F_OFD_SETLK to obtain is the one openkal requires of every
 		 * implementation. They answered EINVAL, so a program that asked for the
 		 * semantics it would have got anyway was refused. */
-		case F_SETLK: case F_SETLKW: case F_OFD_SETLK: case F_OFD_SETLKW: {
+		case F_SETLK: case F_SETLKW: case F_OFD_SETLK: case F_OFD_SETLKW:
+		case F_GETLK: case F_OFD_GETLK: {
 			if (d->kind != OKM_FILE) return -EBADF;
-			const struct flock* fl = (const struct flock*)a3;
+			struct flock* fl = (struct flock*)a3;
 			if (!fl) return -EFAULT;
 			/* openkal takes a position and a length; POSIX takes a position, a
 			 * length and where the position is measured from. Only the third
@@ -2577,6 +2571,30 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 			 * so it is passed rather than translated. */
 			const kal_u64 len = (kal_u64)fl->l_len;
 
+			/* WHETHER A LOCK WOULD BE GRANTED (0.32.0). It was refused, for want of
+			 * a question that is not itself a lock; openkal 0.27.5 has it. SQLite
+			 * asks before it restores a data base that a program left in the
+			 * middle of a change, and before it opens a write-ahead log, and did
+			 * neither above this library. The holder is an open file here and has
+			 * no process to name, which is the answer Linux gives for such a one;
+			 * the range told is the one asked about. */
+			if ((int)a2 == F_GETLK || (int)a2 == F_OFD_GETLK) {
+				if (fl->l_type != F_RDLCK && fl->l_type != F_WRLCK) return -EINVAL;
+				if (!okm_locks_are_asked()) return -ENOSYS;
+				int e = kal_ok;
+				if (fl->l_type == F_WRLCK) e = okm_fs_lock(d->file, start, len, KAL_LOCK_EXCLUSIVE | KAL_LOCK_ASK);
+				if (e == kal_ok && fl->l_type == F_WRLCK) { fl->l_type = F_UNLCK; return 0; }
+				if (e != kal_ok && e != kal_err_again) return -okm_errno(e);
+				const int writer = okm_fs_lock(d->file, start, len, KAL_LOCK_SHARED | KAL_LOCK_ASK);
+				if (writer != kal_ok && writer != kal_err_again) return -okm_errno(writer);
+				if (writer == kal_ok && e == kal_ok) { fl->l_type = F_UNLCK; return 0; }
+				fl->l_type = writer == kal_err_again ? F_WRLCK : F_RDLCK;
+				fl->l_whence = SEEK_SET;
+				fl->l_start = (off_t)start;
+				fl->l_pid = -1;
+				return 0;
+			}
+
 			if (fl->l_type == F_UNLCK) {
 				const int e = okm_fs_unlock(d->file, start, len);
 				return e == kal_ok ? 0 : -okm_errno(e);
@@ -2587,18 +2605,6 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 			const int e = okm_fs_lock(d->file, start, len, mode);
 			return e == kal_ok ? 0 : -okm_errno(e);
 		}
-		/* AND THE ENQUIRY IS STILL REFUSED, WHICH IS NOT AN OVERSIGHT.
-		 *
-		 * `F_GETLK' asks whether a lock WOULD block without taking one, and
-		 * openkal has no operation that answers a question without performing
-		 * it --- the same absence clause 6.3 records for readiness. Taking the
-		 * lock and releasing it again would answer, and would also take a lock
-		 * the caller did not ask for, hand a spurious `no' to a caller that
-		 * already holds one, and be stale the moment it returned.
-		 *
-		 * A refusal is what a caller can act upon; `F_SETLK' answers the
-		 * question `F_GETLK' is usually asked in order to answer. */
-		case F_GETLK: case F_OFD_GETLK: return -ENOSYS;
 		default: return -EINVAL;
 		}
 	}

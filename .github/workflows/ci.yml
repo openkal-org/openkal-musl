@@ -1384,7 +1384,7 @@ jobs:
   # (or the one MCPP_SOURCE_REF names), and the same bytes then run through
   # okrun on four systems.
   #
-  #   image-dlopen            eleven observations of placing another image
+  #   image-dlopen            placing another image, and one with a C library of its own
   #   image-early-constructor the library is up before a program's constructor
   #   image-names             a name beneath a volume, spelled as its environment allows
   #   routing-scratch         mutations, copy offsets, null names and concurrent closes
@@ -1416,8 +1416,9 @@ jobs:
             # is then looked up in an index a new machine does not have. What the branches of this name
             # hold and the index does not list yet is listed on this machine (openkal's tools/unreleased.py).
             mcpp index update
-            if [ "$GITHUB_EVENT_NAME" = pull_request ] && curl -fsSL -o "$RUNNER_TEMP/unreleased.py" \
-                 "https://raw.githubusercontent.com/openkal-org/openkal/$MUSL_WORKTREE_REF/tools/unreleased.py"; then
+            if [ "$GITHUB_EVENT_NAME" = pull_request ] && git ls-remote --exit-code --heads https://github.com/openkal-org/openkal.git "$MUSL_WORKTREE_REF" > /dev/null; then
+              curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/unreleased.py" \
+                   "https://raw.githubusercontent.com/openkal-org/openkal/$MUSL_WORKTREE_REF/tools/unreleased.py"
               python3 "$RUNNER_TEMP/unreleased.py" "$MUSL_WORKTREE_REF"
             fi
             exit 0
@@ -1439,19 +1440,25 @@ jobs:
           for arch in x86_64 aarch64; do
             mkdir -p "out/$arch"
             ( cd examples/image-dlopen/plugin && mcpp build --target "$arch-openkal" )
+            ( cd examples/image-dlopen/keeper && mcpp build --target "$arch-openkal" )
             ( cd examples/image-dlopen && mcpp build --target "$arch-openkal" )
             ( cd examples/image-early-constructor && mcpp build --target "$arch-openkal" )
+            ( cd examples/image-in-a-program/library && mcpp build --release --target "$arch-openkal" )
             ( cd examples/malloc-threads && mcpp build --release --target "$arch-openkal" )
             ( cd examples/strings && mcpp build --target "$arch-openkal" )
+            ( cd examples/net && mcpp build --target "$arch-openkal" )
             ( cd examples/image-names && mcpp build --target "$arch-openkal" )
             ( cd examples/routing-scratch && mcpp build --release --target "$arch-openkal" )
             ( cd examples/vectors && mcpp build --target "$arch-openkal" )
             ( cd bench && mcpp build --release --target "$arch-openkal" )
             cp examples/image-dlopen/plugin/target/"$arch"-openkal/*/bin/libplug.okso "out/$arch/"
+            cp examples/image-dlopen/keeper/target/"$arch"-openkal/*/bin/libkeeper.okso "out/$arch/"
             cp examples/image-dlopen/target/"$arch"-openkal/*/bin/image-dlopen.oke "out/$arch/"
             cp examples/image-early-constructor/target/"$arch"-openkal/*/bin/image-early-constructor.oke "out/$arch/"
+            cp examples/image-in-a-program/library/target/"$arch"-openkal/*/bin/libwords.okso "out/$arch/"
             cp examples/malloc-threads/target/"$arch"-openkal/*/bin/malloc-threads.oke "out/$arch/"
             cp examples/strings/target/"$arch"-openkal/*/bin/strings.oke "out/$arch/"
+            cp examples/net/target/"$arch"-openkal/*/bin/net.oke "out/$arch/"
             cp examples/image-names/target/"$arch"-openkal/*/bin/image-names.oke "out/$arch/"
             cp examples/routing-scratch/target/"$arch"-openkal/*/bin/routing-scratch.oke "out/$arch/"
             cp examples/vectors/target/"$arch"-openkal/*/bin/vectors.oke "out/$arch/"
@@ -1460,6 +1467,9 @@ jobs:
             cp tests/mtest_protocol.h out/
           done
           (cd out && sha256sum */* | tee SHA256SUMS)
+          # AN IMAGE HOLDS THE PARTS OF THE LIBRARY IT USES (0.32.0, port/src/okm_parts.h): the plugin has no
+          # C library, the library is one that uses most of it, and neither is as large as every image was.
+          ls -l out/x86_64
       - uses: actions/upload-artifact@v4
         with: { name: musl-images, path: out }
 
@@ -1514,8 +1524,9 @@ jobs:
           # names and the index does not list yet is listed on this machine, as
           # its release will be (openkal's tools/unreleased.py).
           branch="$MUSL_WORKTREE_REF"
-          if [ "$GITHUB_EVENT_NAME" = pull_request ] && curl -fsSL -o "$RUNNER_TEMP/unreleased.py" \
-               "https://raw.githubusercontent.com/openkal-org/openkal/$branch/tools/unreleased.py"; then
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && git ls-remote --exit-code --heads https://github.com/openkal-org/openkal.git "$branch" > /dev/null; then
+            curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/unreleased.py" \
+                 "https://raw.githubusercontent.com/openkal-org/openkal/$branch/tools/unreleased.py"
             python=python3; [ "$RUNNER_OS" = Windows ] && python=python
             "$python" "$RUNNER_TEMP/unreleased.py" "$branch"
           fi
@@ -1534,13 +1545,17 @@ jobs:
           a='${{ matrix.arch }}'
           if command -v sha256sum > /dev/null; then (cd out && sha256sum -c SHA256SUMS)
           else (cd out && shasum -a 256 -c SHA256SUMS); fi
-          "$OKRUN" "out/$a/image-dlopen.oke" "out/$a/libplug.okso" | tr -d '\r' | tee dlopen.log
+          "$OKRUN" "out/$a/image-dlopen.oke" "out/$a/libplug.okso" "out/$a/libkeeper.okso" | tr -d '\r' | tee dlopen.log
           grep -q -- '-- failures: 0 --' dlopen.log || { echo "::error::image-dlopen"; exit 1; }
           "$OKRUN" "out/$a/image-early-constructor.oke" | tr -d '\r' | tee early.log
           "$OKRUN" "out/$a/malloc-threads.oke" | tr -d '\r' | tee malloc-threads.log
           grep -q -- '-- failures: 0 --' malloc-threads.log || { echo "::error::malloc-threads"; exit 1; }
           "$OKRUN" "out/$a/strings.oke" | tr -d '\r' | tee strings.log
           grep -q -- '-- failures: 0 --' strings.log || { echo "::error::strings"; exit 1; }
+          # A PORT IS HELD FROM `bind' AND A REFUSAL HAS ITS NAME (0.32.0, openkal-musl#10), on every
+          # system: what a system says of an endpoint reaches the program through its implementation.
+          "$OKRUN" "out/$a/net.oke" | tr -d '\r' | tee net.log
+          grep -q -- '-- failures: 0 --' net.log || { echo "::error::net"; exit 1; }
           # A NAME BENEATH A VOLUME as its environment spells it (0.27.0): on
           # Windows, the volume's letter in the other case and either separator.
           "$OKRUN" "out/$a/image-names.oke" | tr -d '\r' | tee names.log
@@ -1556,6 +1571,14 @@ jobs:
           counted=$(env "${vars[@]}" "$OKRUN" "out/$a/vectors.oke" count "${args[@]}" | tr -d '\r')
           echo "the image counted: $counted"
           test "$counted" = "1000 1000 1000 1000" || { echo "::error::vectors: the image counted $counted"; exit 1; }
+
+      # A LIBRARY IMAGE WITH THIS C LIBRARY IN IT, USED BY PROGRAMS OF THIS SYSTEM (0.32.0): their
+      # threads, their process, the end of the program and of the image (docs/images.md).
+      - name: Programs of this system that use a library image
+        run: |
+          mkdir -p examples/image-in-a-program/images
+          cp 'out/${{ matrix.arch }}/libwords.okso' examples/image-in-a-program/images/
+          (cd examples/image-in-a-program && mcpp test)
 
       # THE PRIMITIVES OF THE IMAGE AGAINST THE SYSTEM'S OWN C LIBRARY, on
       # the system the image runs on (the design's L1: the image at most 1.15

@@ -48,6 +48,7 @@ static size_t g_count, g_cap;
  * beneath malloc, so a region can be recorded while malloc itself maps. */
 static int record(struct region r)
 {
+	OKM_USES(mappings);
 	if (g_count == g_cap) {
 		const size_t cap = g_cap ? g_cap * 2 : 64;
 		struct region* n = kal_alloc(cap * sizeof *n, _Alignof(struct region));
@@ -125,6 +126,17 @@ int okm_map_unmap(void* addr, size_t len, long* result)
 	return 1;
 }
 
+void okm_map_leave(void)
+{
+	while (g_count) {
+		const struct region r = g_regions[--g_count];
+		kal_map_release(r.base, (kal_uintptr)r.base_len);
+	}
+	if (g_regions) okm_kal_free(g_regions, g_cap * sizeof *g_regions, _Alignof(struct region));
+	g_regions = 0;
+	g_cap = 0;
+}
+
 int okm_map_sync(void* addr, size_t len, long* result)
 {
 	(void)len;
@@ -147,5 +159,6 @@ long okm_map_file(void* addr, size_t len, int prot, int flags, int fd, long long
 }
 int okm_map_unmap(void* addr, size_t len, long* result) { (void)addr; (void)len; (void)result; return 0; }
 int okm_map_sync(void* addr, size_t len, long* result) { (void)addr; (void)len; (void)result; return 0; }
+void okm_map_leave(void) {}
 
 #endif

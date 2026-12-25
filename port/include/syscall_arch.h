@@ -50,6 +50,9 @@ typedef unsigned long syscall_uret_t;
 #define __SYSCALL_LL_E(x) (x)
 #define __SYSCALL_LL_O(x) (x)
 
+/* What a source of this library says of the parts it uses. */
+#include "../src/okm_parts.h"
+
 syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
                             syscall_arg_t a3, syscall_arg_t a4, syscall_arg_t a5,
                             syscall_arg_t a6);

@@ -8,7 +8,8 @@
  * it was given byte for byte, so such a name reached none of them. Here the
  * directory the image runs in is named again, its letter's case changed and its
  * separators reversed, and a file written under one spelling is read under the
- * other. Elsewhere there is no volume, and nothing is asked. */
+ * other. One that joins the parts of a name again writes `/C:/x' (0.32.0): SQLite.
+ * Elsewhere there is no volume, and nothing is asked. */
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -86,6 +87,13 @@ int main(void)
 	      "and read under its volume's other case and the other separator");
 	if (r >= 0) close(r);
 	printf("   %s\n   %s\n", written, other);
+	/* What a program makes that takes a name apart at its separators and writes one before each part. */
+	char joined[4210];
+	struct stat held;
+	snprintf(joined, sizeof joined, "/%s", written);
+	check(stat(joined, &held) == 0 && held.st_size == 5, "and found with a separator before the volume");
+	snprintf(joined, sizeof joined, "/%.2s", cwd);
+	check(stat(joined, &held) == 0 && S_ISDIR(held.st_mode), "as the volume itself is");
 	unlink(written);
 	printf("-- failures: %d --\n", failures);
 	return failures != 0;

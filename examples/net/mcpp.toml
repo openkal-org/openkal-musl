@@ -14,3 +14,9 @@ main = "src/main.c"
 # package carries no other runtime, so the build tool must embed none.
 [build]
 cxx_runtime = "host-coupled"
+
+# The image form, as in examples/strings: one file for every system, and the only
+# form in which this repository asks the questions on Windows.
+[target.'cfg(os = "openkal")'.layers]
+compiler-runtime = false
+"c++-abi"        = false

@@ -185,17 +185,32 @@ int main(int argc, char** argv)
 			un.l_type = F_UNLCK; un.l_whence = SEEK_SET; un.l_start = 0; un.l_len = 0;
 			check(fcntl(fd, F_SETLK, &un) == 0, "the lock is released");
 
-			/* AND THE ENQUIRY IS STILL REFUSED, WHICH IS NOT AN OVERSIGHT.
-			 * `F_GETLK' asks whether a lock WOULD block without taking one, and
-			 * openkal has no operation that answers a question without
-			 * performing it. Taking the lock and releasing it would answer, and
-			 * would also take a lock the caller did not ask for. */
+			/* WHETHER ONE WOULD BLOCK is answered without taking it (0.32.0), and by
+			 * an implementation older than the question it is refused. */
 			struct flock q;
 			memset(&q, 0, sizeof q);
-			q.l_type = F_WRLCK; q.l_whence = SEEK_SET; q.l_start = 0; q.l_len = 0;
+			q.l_type = F_WRLCK; q.l_whence = SEEK_SET; q.l_start = 5; q.l_len = 1;
 			errno = 0;
-			refuses(fcntl(fd, F_GETLK, &q), ENOSYS,
-			        "but asking WHETHER one would block is still refused");
+			if (fcntl(fd, F_GETLK, &q) != 0) check(errno == ENOSYS, "asking whether one would block is refused");
+			else {
+				check(q.l_type == F_UNLCK, "nothing is in the way of a lock where nobody has one");
+				const int other = open("surface.lock", O_RDWR);
+				struct flock l;
+				memset(&l, 0, sizeof l);
+				l.l_type = F_RDLCK; l.l_whence = SEEK_SET; l.l_start = 0; l.l_len = 10;
+				check(fcntl(other, F_SETLK, &l) == 0, "another open file reads a range");
+				q.l_type = F_WRLCK;
+				check(fcntl(fd, F_GETLK, &q) == 0 && q.l_type == F_RDLCK && q.l_pid == -1, "a reader is in a writer's way");
+				q.l_type = F_RDLCK;
+				check(fcntl(fd, F_GETLK, &q) == 0 && q.l_type == F_UNLCK, "and in no reader's");
+				l.l_type = F_WRLCK;
+				check(fcntl(other, F_SETLK, &l) == 0, "it writes there");
+				q.l_type = F_RDLCK;
+				check(fcntl(fd, F_GETLK, &q) == 0 && q.l_type == F_WRLCK && q.l_start == 5, "and is in a reader's way");
+				q.l_type = F_WRLCK;
+				check(fcntl(other, F_GETLK, &q) == 0 && q.l_type == F_UNLCK, "and not in its own");
+				close(other);
+			}
 			close(fd);
 		}
 		unlink("surface.lock");

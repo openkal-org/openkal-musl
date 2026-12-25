@@ -19,12 +19,22 @@
  * only for a capability that is minimal and universal. What is needed above is
  * the DEFERRAL: a descriptor made by `socket' holds the three numbers it was
  * given and nothing more, and the openkal operation happens at the call that
- * says what the socket is for. `bind' records an endpoint; `listen' spends it;
- * `connect' spends its own.
+ * says what the socket is for.
  *
- * ⇒ Four states, one table, one file. A caller cannot observe the deferral:
- * every error a real kernel would report at `bind' this port reports at
- * `listen', which is one call later and carries the same value.
+ * A PORT IS HELD BY A LISTENER, for openkal has no other object that holds one.
+ * A program reads its port between `bind' and `listen', and is told by `bind'
+ * that a port is another's: until 0.32.0 the listener was made at `listen', so
+ * the port read as zero and the refusal came one call late (openkal-musl#10).
+ * It is made
+ *
+ *   by `bind', where a port is named;
+ *   by `getsockname' or `listen', whichever comes first, where one is asked for.
+ *
+ * Not by `bind' in the second case, because a client that binds an address and
+ * connects would then listen for a moment, which a system's firewall asks its
+ * user about. What is left to tell the two apart by: a connection made before
+ * `listen' waits to be accepted, where a kernel refuses it; and a socket that
+ * holds a port does not connect from it (`okm_sock_connect').
  *
  * EVERY REFERENCE TO EITHER INTERFACE IS WEAK, AND THE RULE IS NOT
  * OPTIONAL. Clause 6.1 expresses an interface an implementation does not
@@ -99,7 +109,8 @@ static int net_connect(const struct kal_endpoint* ep, struct kal_conn* out)
 enum {
 	OKM_SOCK_FREE = 0,
 	OKM_SOCK_NEW,      /* made; no openkal object yet                          */
-	OKM_SOCK_LISTEN,   /* kal_conn_listen has been performed                   */
+	OKM_SOCK_BOUND,    /* kal_conn_listen for the port alone; not yet `listen' */
+	OKM_SOCK_LISTEN,   /* kal_conn_listen, and `listen' asked for it           */
 	OKM_SOCK_CONN,     /* kal_conn_open, or a connection kal_conn_accept gave  */
 	OKM_SOCK_DGRAM,    /* kal_datagram_open has been performed                 */
 };
@@ -161,6 +172,7 @@ void okm_sock_release(int slot)
 	struct okm_sock* s = &g_sock[slot];
 	switch (s->state) {
 	case OKM_SOCK_CONN:   kal_close((struct kal_handle){KAL_KIND_CONN, (s->conn).h});        break;
+	case OKM_SOCK_BOUND:
 	case OKM_SOCK_LISTEN: kal_close((struct kal_handle){KAL_KIND_LISTENER, (s->lis).h}); break;
 	case OKM_SOCK_DGRAM:  kal_close((struct kal_handle){KAL_KIND_DATAGRAM, (s->dg).h});      break;
 	default: break;
@@ -273,7 +285,69 @@ static int from_endpoint(const struct kal_endpoint* ep, void* addr, unsigned* le
 	return 0;
 }
 
+/* The address no particular one is meant by, of a socket's family, and port zero. */
+static struct kal_endpoint any_of(const struct okm_sock* s)
+{
+	struct kal_endpoint ep = { { 0 }, 0, 0 };
+	ep.addr_len = (s->domain == AF_INET6) ? 16 : 4;
+	return ep;
+}
+
+static int is_any(const struct kal_endpoint* ep)
+{
+	for (unsigned i = 0; i < 16 && i < ep->addr_len; i++) if (ep->addr[i]) return 0;
+	return 1;
+}
+
+static int same_address(const struct kal_endpoint* a, const struct kal_endpoint* b)
+{
+	const unsigned n = a->addr_len < 16 ? a->addr_len : 16;
+	if (n != (b->addr_len < 16 ? b->addr_len : 16)) return 0;
+	for (unsigned i = 0; i < n; i++) if (a->addr[i] != b->addr[i]) return 0;
+	return 1;
+}
+
 /* --- the calls -------------------------------------------------------------- */
+
+/* What the environment said of an endpoint, in the words this system has for
+ * endpoints. openkal's words are those of names and endpoints together, and
+ * `okm_errno' reads them as said of a file: a port that is taken was "the file
+ * exists", and a server where nobody listens was "no such file". */
+static int endpoint_errno(int e)
+{
+	switch (e) {
+	case kal_err_exists:        return EADDRINUSE;
+	case kal_err_not_found:     return ECONNREFUSED;
+	case kal_err_invalid:       return EADDRNOTAVAIL;
+	case kal_err_not_supported: return EAFNOSUPPORT;
+	default:                    return okm_errno(e);
+	}
+}
+
+/* Takes the port of a bound stream socket: the listener, made and not yet
+ * listened at. */
+static int hold_port(struct okm_sock* s, const struct kal_endpoint* ep)
+{
+	if (!OKM_HAVE_NET) return -ENOSYS;
+	const int e = net_listen(ep, &s->lis);
+	if (e != kal_ok) return -endpoint_errno(e);
+	s->state = OKM_SOCK_BOUND;
+	return 0;
+}
+
+/* The endpoint of a datagram socket that was not bound, made as it is first
+ * used. With none stated openkal makes one of IPv4, so a socket of the other
+ * family states its own. */
+static int open_datagram(struct okm_sock* s)
+{
+	if (!OKM_HAVE_DGRAM) return -ENOSYS;
+	if (s->state != OKM_SOCK_NEW) return 0;
+	const struct kal_endpoint any = any_of(s);
+	const int e = kal_datagram_open(s->domain == AF_INET6 ? &any : 0, &s->dg);
+	if (e != kal_ok) return -endpoint_errno(e);
+	s->state = OKM_SOCK_DGRAM;
+	return 0;
+}
 
 int okm_sock_open(int domain, int type, int protocol)
 {
@@ -316,26 +390,24 @@ int okm_sock_bind(int fd, const void* addr, unsigned len)
 	struct okm_desc* d = okm_desc_of(fd);
 	struct okm_sock* s = slot_of(d);
 	if (!s) return d ? -ENOTSOCK : -EBADF;
-	if (s->state != OKM_SOCK_NEW) return -EINVAL;
+	/* An address is given once: a socket that has one is refused another. */
+	if (s->state != OKM_SOCK_NEW || s->have_local) return -EINVAL;
 
 	struct kal_endpoint ep;
-	const int r = to_endpoint(addr, len, &ep);
+	int r = to_endpoint(addr, len, &ep);
 	if (r) return r;
-
-	/* RECORDED AND NOT PERFORMED, which is the deferral this file exists for.
-	 * A datagram socket spends it at the first send or receive; a stream socket
-	 * spends it at `listen'. Neither loses an error: openkal reports at the
-	 * operation what a kernel reports at the bind, and the value is the same
-	 * one call later. */
-	s->local = ep;
-	s->have_local = 1;
 
 	if (s->type == SOCK_DGRAM) {
 		if (!OKM_HAVE_DGRAM) return -ENOSYS;
 		const int e = kal_datagram_open(&ep, &s->dg);
-		if (e != kal_ok) return -okm_errno(e);
+		if (e != kal_ok) return -endpoint_errno(e);
 		s->state = OKM_SOCK_DGRAM;
+	} else if (ep.port != 0) {
+		r = hold_port(s, &ep);
+		if (r) return r;
 	}
+	s->local = ep;
+	s->have_local = 1;
 	return 0;
 }
 
@@ -347,21 +419,16 @@ int okm_sock_listen(int fd, int backlog)
 	if (!s) return d ? -ENOTSOCK : -EBADF;
 	if (s->type != SOCK_STREAM) return -EOPNOTSUPP;
 	if (s->state == OKM_SOCK_LISTEN) return 0;
-	if (s->state != OKM_SOCK_NEW) return -EINVAL;
-	if (!OKM_HAVE_NET) return -ENOSYS;
-
-	/* A `listen' without a `bind' asks the environment to choose everything.
-	 * openkal has no such form --- an endpoint is required --- so the wildcard
-	 * address and port zero are named, which is what the absent bind meant. */
-	struct kal_endpoint ep = s->local;
-	if (!s->have_local) {
-		for (unsigned i = 0; i < sizeof ep.addr; i++) ep.addr[i] = 0;
-		ep.addr_len = (s->domain == AF_INET6) ? 16 : 4;
-		ep.port = 0;
+	if (s->state == OKM_SOCK_NEW) {
+		/* A `listen' without a `bind' asks the environment to choose everything.
+		 * openkal has no such form --- an endpoint is required --- so the
+		 * wildcard address and port zero are named, which is what the absent
+		 * bind meant. */
+		const struct kal_endpoint ep = s->have_local ? s->local : any_of(s);
+		const int r = hold_port(s, &ep);
+		if (r) return r;
 	}
-
-	const int e = net_listen(&ep, &s->lis);
-	if (e != kal_ok) return -okm_errno(e);
+	if (s->state != OKM_SOCK_BOUND) return -EINVAL;
 	s->state = OKM_SOCK_LISTEN;
 	return 0;
 }
@@ -435,25 +502,25 @@ int okm_sock_connect(int fd, const void* addr, unsigned len)
 	if (!s) return d ? -ENOTSOCK : -EBADF;
 
 	struct kal_endpoint ep;
-	const int r = to_endpoint(addr, len, &ep);
+	int r = to_endpoint(addr, len, &ep);
 	if (r) return r;
 
 	if (s->type == SOCK_DGRAM) {
 		/* On a datagram socket `connect' names a default peer and sends
 		 * nothing. The endpoint is recorded and the socket is opened if `bind'
 		 * had not already opened it. */
-		if (!OKM_HAVE_DGRAM) return -ENOSYS;
-		if (s->state == OKM_SOCK_NEW) {
-			const int e = kal_datagram_open(s->have_local ? &s->local : 0, &s->dg);
-			if (e != kal_ok) return -okm_errno(e);
-			s->state = OKM_SOCK_DGRAM;
-		}
+		r = open_datagram(s);
+		if (r) return r;
 		s->peer = ep;
 		s->have_peer = 1;
 		return 0;
 	}
 
 	if (s->state == OKM_SOCK_CONN) return -EISCONN;
+	/* A PORT THIS SOCKET HOLDS IS NOT THE ONE IT WOULD CONNECT FROM: openkal
+	 * opens a connection from where the environment chooses. A program that named
+	 * its port, or was told it, would not learn that its peer sees another. */
+	if (s->state == OKM_SOCK_BOUND) return -EADDRNOTAVAIL;
 	if (s->state != OKM_SOCK_NEW)  return -EINVAL;
 	if (!OKM_HAVE_NET) return -ENOSYS;
 
@@ -470,8 +537,19 @@ int okm_sock_connect(int fd, const void* addr, unsigned len)
 	 * So the call blocks and reports the truth. What a non-blocking caller
 	 * loses is the overlap, not the outcome; what it would have lost the other
 	 * way is the outcome itself. Recorded in musl/PATCHES.md. */
-	const int e = net_connect(&ep, &s->conn);
-	if (e != kal_ok) return -okm_errno(e);
+	int e = net_connect(&ep, &s->conn);
+	if (e != kal_ok) return -endpoint_errno(e);
+	/* The same of an address: the one `bind' stated is the one the connection is
+	 * from, or there is no connection. */
+	if (s->have_local && !is_any(&s->local)) {
+		const struct kal_handle made = { KAL_KIND_CONN, (s->conn).h };
+		struct kal_endpoint from;
+		e = kal_conn_endpoint(made, KAL_CONN_LOCAL, &from);
+		if (e != kal_ok || !same_address(&from, &s->local)) {
+			kal_close(made);
+			return -EADDRNOTAVAIL;
+		}
+	}
 	s->state = OKM_SOCK_CONN;
 	s->peer = ep;
 	s->have_peer = 1;
@@ -489,6 +567,13 @@ int okm_sock_name(int fd, void* addr, unsigned* len, int peer)
 	struct kal_endpoint ep;
 	int e = kal_err_not_supported;
 
+	/* Whoever asks where a socket is bound wants the port, so one that `bind'
+	 * left to the environment is chosen now. */
+	if (!peer && s->type == SOCK_STREAM && s->state == OKM_SOCK_NEW && s->have_local) {
+		const int r = hold_port(s, &s->local);
+		if (r) return r;
+	}
+
 	if (peer) {
 		if (s->state == OKM_SOCK_CONN)       e = kal_conn_endpoint((struct kal_handle){KAL_KIND_CONN, (s->conn).h}, KAL_CONN_PEER, &ep);
 		else if (s->have_peer)             { ep = s->peer; e = kal_ok; }
@@ -496,14 +581,12 @@ int okm_sock_name(int fd, void* addr, unsigned* len, int peer)
 	} else {
 		switch (s->state) {
 		case OKM_SOCK_CONN:   e = kal_conn_endpoint((struct kal_handle){KAL_KIND_CONN, (s->conn).h}, KAL_CONN_LOCAL, &ep); break;
+		case OKM_SOCK_BOUND:
 		case OKM_SOCK_LISTEN: e = kal_conn_endpoint((struct kal_handle){KAL_KIND_LISTENER, (s->lis).h}, KAL_CONN_LOCAL, &ep); break;
 		case OKM_SOCK_DGRAM:  e = kal_datagram_local(s->dg, &ep); break;
 		default:
-			/* Nothing has been opened, so there is nothing the environment has
-			 * assigned. What `bind' recorded is the whole of the answer, and a
-			 * socket that has not been bound either has none. */
-			if (!s->have_local) return -EINVAL;
-			ep = s->local;
+			/* Not bound: the family, no address and no port, as a kernel says. */
+			ep = any_of(s);
 			e = kal_ok;
 			break;
 		}
@@ -557,21 +640,18 @@ long okm_sock_send(int fd, const void* buf, unsigned long len, int flags,
 	if (rest) return -ENOSYS;
 
 	if (s->type == SOCK_DGRAM) {
-		if (!OKM_HAVE_DGRAM) return -ENOSYS;
 		struct kal_endpoint to;
+		int r = 0;
 		if (addr) {
-			const int r = to_endpoint(addr, alen, &to);
+			r = to_endpoint(addr, alen, &to);
 			if (r) return r;
 		} else if (s->have_peer) {
 			to = s->peer;
 		} else {
 			return -EDESTADDRREQ;
 		}
-		if (s->state == OKM_SOCK_NEW) {
-			const int e = kal_datagram_open(s->have_local ? &s->local : 0, &s->dg);
-			if (e != kal_ok) return -okm_errno(e);
-			s->state = OKM_SOCK_DGRAM;
-		}
+		r = open_datagram(s);
+		if (r) return r;
 		const kal_intptr io = kal_datagram_send_to(s->dg, buf, len, &to);
 		if (io < 0) return -okm_errno((int)-io);
 		return (long)io;
@@ -599,12 +679,8 @@ long okm_sock_recv(int fd, void* buf, unsigned long len, int flags,
 	if (rest) return -ENOSYS;   /* MSG_PEEK, MSG_OOB, MSG_WAITALL, MSG_TRUNC */
 
 	if (s->type == SOCK_DGRAM) {
-		if (!OKM_HAVE_DGRAM) return -ENOSYS;
-		if (s->state == OKM_SOCK_NEW) {
-			const int e = kal_datagram_open(s->have_local ? &s->local : 0, &s->dg);
-			if (e != kal_ok) return -okm_errno(e);
-			s->state = OKM_SOCK_DGRAM;
-		}
+		const int r = open_datagram(s);
+		if (r) return r;
 
 		struct kal_endpoint from;
 		unsigned long got;

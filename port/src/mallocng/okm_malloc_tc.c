@@ -52,6 +52,7 @@ static struct malloc_tc *held(void *tc)
  * allocation meanwhile finds the field pending and is served by mallocng. */
 static struct malloc_tc *own_cache(void)
 {
+	OKM_USES(allocator);
 	pthread_t self = __pthread_self();
 	void *tc = self->malloc_tc;
 	if (tc) return held(tc);
@@ -130,3 +131,7 @@ hidden void __malloc_tc_flush(void)
 		}
 	munmap(tc, sizeof *tc);
 }
+
+/* The allocator as a part of the library (port/src/okm_parts.h): it begins with its first
+ * use, and its memory is mappings, which that part gives back. */
+void __okm_allocator(enum okm_event what) { if (what == OKM_THREAD_ENDS) __malloc_tc_flush(); }

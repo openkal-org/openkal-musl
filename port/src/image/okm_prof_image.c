@@ -11,8 +11,9 @@
 extern __typeof(kal_prof_active)  kal_prof_active  __attribute__((__weak__));
 extern __typeof(kal_prof_counter) kal_prof_counter __attribute__((__weak__));
 
-__attribute__((__visibility__("hidden"))) void __okm_prof_init(void)
+void __okm_counters(enum okm_event what)
 {
+	if (what != OKM_STARTS && what != OKM_RESUMED) return;
 	if (!kal_prof_active || !kal_prof_counter || !kal_prof_active()) return;
 	for (int i = 0; i < OKM_STAT_COUNT; i++) {
 		kal_uintptr n = 0;

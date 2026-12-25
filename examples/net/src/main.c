@@ -46,6 +46,109 @@ static void loopback(struct sockaddr_in* a, unsigned short port)
 	a->sin_addr.s_addr = htonl(0x7f000001u);
 }
 
+static unsigned short port_of(int fd)
+{
+	struct sockaddr_in a;
+	socklen_t n = sizeof a;
+	memset(&a, 0, sizeof a);
+	return getsockname(fd, (struct sockaddr*)&a, &n) == 0 ? ntohs(a.sin_port) : 0;
+}
+
+/* The errno of a call that is to fail; 0 where it did not. */
+static int error_of(int result) { return result < 0 ? errno : 0; }
+
+/* A PORT IS A SOCKET'S FROM `bind', AND `bind' IS WHERE ONE THAT IS ANOTHER'S IS
+ * REFUSED (openkal-musl#10). A server that is given port zero reads its port
+ * before it listens, and one whose port is taken tries the next. */
+static void ports(void)
+{
+	struct sockaddr_in at;
+	const struct sockaddr* const to = (const struct sockaddr*)&at;
+
+	const int lis = socket(AF_INET, SOCK_STREAM, 0);
+	check(port_of(lis) == 0, "a socket that is not bound has no port");
+	loopback(&at, 0);
+	check(bind(lis, to, sizeof at) == 0, "a stream socket is bound to port zero");
+	const unsigned short port = port_of(lis);
+	check(port != 0, "and has a port before it listens");
+	check(error_of(bind(lis, to, sizeof at)) == EINVAL, "it is not bound a second time");
+	check(listen(lis, 4) == 0 && port_of(lis) == port, "the port it listens at is that one");
+
+	loopback(&at, port);
+	const int second = socket(AF_INET, SOCK_STREAM, 0);
+	check(error_of(bind(second, to, sizeof at)) == EADDRINUSE, "another socket is refused the port by `bind'");
+	loopback(&at, 0);
+	check(bind(second, to, sizeof at) == 0 && port_of(second) != port, "and takes one that is free after it");
+	close(second);
+
+	/* What a client states before it connects is kept or refused. */
+	const int from = socket(AF_INET, SOCK_STREAM, 0);
+	check(bind(from, to, sizeof at) == 0, "a client is bound to an address");
+	loopback(&at, port);
+	check(connect(from, to, sizeof at) == 0, "and connects");
+	struct sockaddr_in seen;
+	socklen_t n = sizeof seen;
+	const int got = accept(lis, (struct sockaddr*)&seen, &n);
+	check(got >= 0 && seen.sin_addr.s_addr == at.sin_addr.s_addr && ntohs(seen.sin_port) == port_of(from),
+	      "its peer sees the address and the port it has");
+	close(from);
+	close(got);
+
+	const int told = socket(AF_INET, SOCK_STREAM, 0);
+	loopback(&at, 0);
+	check(bind(told, to, sizeof at) == 0, "a client is bound");
+	const unsigned short own = port_of(told);
+	loopback(&at, port);
+	const int e = error_of(connect(told, to, sizeof at));
+	check(own != 0 && (e == EADDRNOTAVAIL || (e == 0 && port_of(told) == own)),
+	      "once it was told its port it connects from that one, or not at all");
+	close(told);
+
+	close(lis);
+	const int late = socket(AF_INET, SOCK_STREAM, 0);
+	check(error_of(connect(late, to, sizeof at)) == ECONNREFUSED, "where nothing listens a connection is refused");
+	close(late);
+
+	/* 203.0.113.0/24 is kept for documentation: no machine has an address of it. */
+	at.sin_addr.s_addr = htonl(0xcb007107u);
+	const int elsewhere = socket(AF_INET, SOCK_STREAM, 0);
+	check(error_of(bind(elsewhere, to, sizeof at)) == EADDRNOTAVAIL, "a port is not taken at another machine's address");
+	close(elsewhere);
+
+	const int a = socket(AF_INET, SOCK_DGRAM, 0), b = socket(AF_INET, SOCK_DGRAM, 0);
+	loopback(&at, 0);
+	check(bind(a, to, sizeof at) == 0 && port_of(a) != 0, "a datagram socket has its port from `bind' as well");
+	loopback(&at, port_of(a));
+	check(error_of(bind(b, to, sizeof at)) == EADDRINUSE, "and another is refused it");
+	close(a);
+	close(b);
+}
+
+/* A datagram socket of IPv6 that was not bound sends. It was one of IPv4 beneath
+ * until 0.32.0. A machine may have no IPv6, which its `bind' says. */
+static void sixth_version(void)
+{
+	struct sockaddr_in6 at;
+	socklen_t n = sizeof at;
+	memset(&at, 0, sizeof at);
+	at.sin6_family = AF_INET6;
+	at.sin6_addr.s6_addr[15] = 1;
+	const int rx = socket(AF_INET6, SOCK_DGRAM, 0);
+	if (rx < 0 || bind(rx, (struct sockaddr*)&at, sizeof at) != 0) {
+		printf("   no IPv6 on this machine (errno=%d)\n", errno);
+		close(rx);
+		return;
+	}
+	check(getsockname(rx, (struct sockaddr*)&at, &n) == 0 && at.sin6_port != 0, "a datagram socket of IPv6 is bound");
+	const int tx = socket(AF_INET6, SOCK_DGRAM, 0);
+	check(sendto(tx, "six", 3, 0, (struct sockaddr*)&at, sizeof at) == 3, "one that is not bound sends to it");
+	char in[8] = { 0 };
+	struct pollfd pf = { rx, POLLIN, 0 };
+	check(poll(&pf, 1, 2000) == 1 && recv(rx, in, sizeof in, 0) == 3 && !memcmp(in, "six", 3), "and the message arrives");
+	close(tx);
+	close(rx);
+}
+
 int main(void)
 {
 	/* The mtest protocol where a runner asked for it (tests/mtest_protocol.h). */
@@ -192,6 +295,9 @@ int main(void)
 	check(close(cli) == 0, "the client is closed");
 	check(close(srv) == 0, "the server end is closed");
 	check(close(lis) == 0, "the listener is closed");
+
+	ports();
+	sixth_version();
 
 	/* --- datagrams ----------------------------------------------------------- */
 

@@ -2,6 +2,7 @@
 
 int __toread(FILE *f)
 {
+	OKM_USES(streams);
 	f->mode |= f->mode-1;
 	if (f->wpos != f->wbase) f->write(f, 0, 0);
 	f->wpos = f->wbase = f->wend = 0;

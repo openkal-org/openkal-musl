@@ -2,6 +2,57 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.32.0 changes (openkal 0.27.5, openkal-image 0.10.0)
+
+[This C library in an ok image](images.md) describes what the first four result in.
+
+- **One process has one loader.** `dlopen` and its family were a loader inside this library, which knew nothing of the
+  images `okrun` had loaded: a plugin whose run-time was in the process already was refused for the want of it, or brought a
+  second one. They ask the process's loader now. `dl_iterate_phdr` lists every image of the process, so an exception thrown
+  in one image is unwound through another.
+- **An image ends as one.** `__cxa_finalize` did nothing, as in a static program: a plugin with a static object that was
+  closed ended the program at its end, on code that was gone. What an image registered runs as it is closed, and an image
+  that holds this library gives back its memory, its descriptors and its threads.
+- **A thread this library did not start is given its state** at its first use of it. It ended the program (`this execution
+  context has no per-context state`): a library image could not be called by the threads of a program of the system. The
+  record of contexts had 512 entries and grows with their number.
+- **An image holds the parts of the library it uses** (`port/src/okm_parts.h`). An image of one addition was 730 KB.
+- In another's process (openkal clause 10.2) a relative name begins where the program works at that moment. The directory
+  was taken once, as the image was opened.
+- **The allocation functions of a program serve its whole process.** `free`, `calloc`, `realloc`, `aligned_alloc`,
+  `malloc_usable_size`, `memalign`, `posix_memalign`, `reallocarray` and `valloc` are weak on ELF as `malloc` was, so a program
+  that defines its own links; and it exports them, so the images it uses call them too.
+- Beneath a volume `/C:/work` is `C:/work`. SQLite joins the parts of the current directory's name with a separator before
+  each, and on Windows opened no database by a relative name.
+- **A socket has its port from `bind`.** `getsockname` between `bind` and `listen` answered port zero, and a port that is
+  taken was an error of `listen`. The listener was made there; it is made by `bind` where a port is named, and by the first
+  that asks where one is chosen (#10).
+- An error of an endpoint has its name: `EADDRINUSE`, `ECONNREFUSED`, `EADDRNOTAVAIL`, `EAFNOSUPPORT`. They were `EIO` on
+  Linux and macOS and those of a file on Windows. The implementations tell them apart from openkal-linux 0.28.9,
+  openkal-macos 0.25.7 and openkal-windows 0.24.8.
+- A client that is bound connects from the address it stated or is refused, where it was connected from any other and not
+  told. A datagram socket of IPv6 that was not bound sends; it was one of IPv4.
+- `fcntl(F_GETLK)` says whether a lock would be granted, and by which kind of lock it would not (`KAL_LOCK_ASK`); it was
+  refused. SQLite asks before it restores a data base left in the middle of a change and before it opens a write-ahead
+  log, and could do neither on any system.
+- The feature `exported` compiles this library as one that several images share
+  ([libokrt](https://github.com/openkal-org/libokrt)).
+- What an image gave `at_quick_exit` and `pthread_atfork` is forgotten as it is closed.
+- The stack's guard and the allocator's cookie are drawn from `openkal.random` where the implementation has it. They were
+  derived from the clock. A frame whose guard was written over ends the program with a sentence, where it was a fault.
+- A thread's end reaches the allocator after the destructors of its keys. Before, a destructor that allocated gave the
+  ending thread a second heap.
+- A relative name that ascends out of a directory whose own name is not known is refused (`EACCES`). It was taken for a name
+  beneath that directory.
+- Emulated thread-local variables take no `pthread` key: an image had room for 128 of them.
+- **`pthread_create` waits for no thread.** openkal requires that a context be waited for once, and those that had ended were
+  waited for as the next was created, with the list of threads locked. On Windows a program that ended a thread of its own at
+  that moment stood still, for the system tells of a thread's end under a lock that the wait needs. `pthread_join` waits for
+  the context of the thread it joins, after which its thread-local objects are gone in every image it called; a detached
+  thread that ends waits for the one that ended so before it.
+- `<okm_image.h>`: `okm_image_hold` and `okm_image_let_go`, for a run-time above this library that keeps something of an image
+  which may be closed.
+
 ## What 0.31.6 changes
 
 A program knows every directory it was given, and gives each on to what it starts. Sixteen were kept, in the order the

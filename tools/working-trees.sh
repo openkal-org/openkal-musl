@@ -191,7 +191,9 @@ if [ "$implementation" = none ]; then
     point "$beside/openkal-image/ld/mcpp.toml"
     for pair in "openkal-ld:$beside/openkal-image/ld" "llvm.compiler-rt-builtins:$beside/compiler-rt-builtins"; do
         pkg="${pair%%:*}"; tree="$(native "${pair#*:}")"
-        sed "s|^$pkg = .*$|$pkg = { path = \"$tree\" }|" "$here/mcpp.toml" > "$here/mcpp.toml.next"
+        # A table keeps what else it states (openkal-ld is taken without its default feature).
+        sed -e "s|^\($pkg = {.*\)version *= *\"[^\"]*\"|\1path = \"$tree\"|" \
+            -e "s|^$pkg = \".*$|$pkg = { path = \"$tree\" }|" "$here/mcpp.toml" > "$here/mcpp.toml.next"
         mv "$here/mcpp.toml.next" "$here/mcpp.toml"
         echo "pointed this package at $pkg's working tree"
     done

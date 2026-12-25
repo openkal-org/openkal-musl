@@ -1,7 +1,7 @@
 [package]
 namespace   = "mcpplibs"
 name        = "openkal-musl"
-version     = "0.31.6"
+version     = "0.32.0"
 # `embed' and `exclude' on a dependency edge (the allocator, below) are mcpp
 # 2026.11.2.1's; an older engine refuses the edge rather than building a C
 # library without its allocator.
@@ -177,8 +177,8 @@ lchown    = { form = "enosys", note = "as chown" }
 tcsetattr = { form = "accepted-no-effect", note = "openkal names four positions of the terminal mode word, the fourth covering ICRNL, INLCR, IGNCR and ISTRIP together; a request that alters output post-processing, the line speed, the control characters or VMIN/VTIME is accepted and that part has no effect" }
 
 [dependencies]
-# openkal 0.27, the converged surface; each implementation below is the first written against it.
-openkal = "^0.27.4"
+# openkal 0.27, the converged surface; 0.27.5 states what a process lent to the library keeps.
+openkal = "^0.27.5"
 
 # An ordinary consumer of openkal declares the specification and leaves the
 # choice of implementation to whoever builds the program, which is what the
@@ -264,10 +264,11 @@ defines = ["OKM_HAS_TASK=0"]
 # AN OK IMAGE (`<arch>-openkal`, openkal SPEC clause 12) HOLDS NO IMPLEMENTATION.
 # Its `kal_*' names are bound by the loader that runs it, to the one
 # implementation of that process; this library is above them as it is above any
-# other. What the image form adds is libokld --- the loader the image format
-# defines --- for `dlopen', which places further images the same way.
+# other. The loader offers its images its own operations in the same way
+# (openkal-image, `oki.h'), and `dlopen' is written on them (0.32.0): one process
+# has one loader. What is taken here is that header, and none of the loader.
 [target.'cfg(os = "openkal")'.dependencies]
-openkal-ld = "^0.9.0"
+openkal-ld = { version = "^0.10.0", default-features = false }
 
 # The routines a compiler emits calls to and no C library defines --- on
 # AArch64, every arithmetic operation on a 128-bit `long double`, which
@@ -280,22 +281,27 @@ openkal-ld = "^0.9.0"
 [target.'cfg(os = "openkal")'.feature-deps.image-builtins]
 llvm.compiler-rt-builtins = "22.1.8.6"
 
-# The image form's own sources (port/src/image): the entry SPEC 12.2 names,
-# `dlopen' and its companions over libokld, the image's `dl_iterate_phdr', the
-# helper of emulated thread-local storage, and the prioritised constructor that
-# brings the library up before any other initialiser --- the loader runs them
-# before the entry. musl's own `dl*' sources are for a program linked
-# statically and are replaced.
+# The image form's own sources (port/src/image): the entry SPEC 12.2 names; the
+# library's start and end as the loader sees them; `dlopen' and its companions, and
+# `dl_iterate_phdr', over the loader's operations; thread-local storage, which is
+# emulated; and the parts of the library an image holds, those it uses (okm_parts.S).
+# They replace musl's `dl*' sources, which are for a program linked statically, its
+# `exit', and the three that define the state a part brings up. `OKM_IMAGE' tells the
+# sources of every target that the images of the program may come and go.
 [target.'cfg(os = "openkal")'.build]
 # THE OPTIONAL INTERFACES ARE ASKED AT RUN TIME (0.29.6): an image is run by a loader on the
 # implementation of whatever machine runs it, which a firmware or a single-task system may be.
 # openkal.fs, .process and .task are imported weakly and called where bound (port/src/okm_opt.h,
 # mode 2); where they are not, the C library answers as it does on a bare machine (ENOSYS, one
 # context), and the image's requirements note names only what it needs to start.
-defines = ["OKM_HAS_FS=2", "OKM_HAS_PROCESS=2", "OKM_HAS_TASK=2"]
+defines = ["OKM_IMAGE=1", "OKM_HAS_FS=2", "OKM_HAS_PROCESS=2", "OKM_HAS_TASK=2"]
 sources = [
   "!port/src/okm_phdr.c",
   "!port/src/okm_prof_hosted.c",
+  "!musl/src/exit/exit.c",
+  "!musl/src/internal/libc.c",
+  "!musl/src/env/__environ.c",
+  "!musl/src/env/__stack_chk_fail.c",
   "!musl/src/ldso/dlopen.c",
   "!musl/src/ldso/dlsym.c",
   "!musl/src/ldso/__dlsym.c",
@@ -304,6 +310,7 @@ sources = [
   "!musl/src/ldso/dlerror.c",
   "!musl/src/ldso/dlinfo.c",
   "port/src/image/*.c",
+  "port/src/image/*.S",
 ]
 
 # THE COMPILER'S RUNTIME ON PE UNDER CLANG IS THE GRAPH'S. The link above
@@ -361,6 +368,12 @@ posix = { defines = ["_XOPEN_SOURCE=700"] }
 # The compiler-rt builtins of an ok image (`<arch>-openkal'); nothing on any
 # other target. See the image form's feature-deps below.
 image-builtins = []
+# AN IMAGE THAT IS THE C LIBRARY FOR OTHERS (0.32.0; libokrt, not a program). A platform
+# compiles what an image holds with hidden names, so that a program exports nothing of
+# its C library. Here they can be exported, and the link states which are
+# (`--version-script'). `protected': this library's own calls stay bound within it, except
+# to the allocation functions, which a program may replace (port/include/stdlib.h).
+exported = { flags = [{ glob = "**", cflags = ["-fvisibility=protected"], defines = ["OKM_EXPORTED=1"] }] }
 
 # THE ALLOCATOR, AND EXACTLY ONE OF THE TWO (0.26.0).
 #
@@ -383,7 +396,8 @@ image-builtins = []
 # withheld under it: `malloc' (lite_malloc.c, whose weak `malloc' and
 # `__libc_malloc' reach the allocator through a second call), `free',
 # `realloc', and `calloc' with its internal twin (which clear what the
-# allocator already knows to be zero).
+# allocator already knows to be zero); and the four that are written on
+# these, which a program may define as well (0.32.0).
 malloc-mimalloc = { sources = [
   "port/src/mimalloc/*.c",
   "!musl/src/malloc/lite_malloc.c",
@@ -391,6 +405,10 @@ malloc-mimalloc = { sources = [
   "!musl/src/malloc/realloc.c",
   "!musl/src/malloc/calloc.c",
   "!musl/src/malloc/libc_calloc.c",
+  "!musl/src/malloc/memalign.c",
+  "!musl/src/malloc/posix_memalign.c",
+  "!musl/src/malloc/reallocarray.c",
+  "!musl/src/legacy/valloc.c",
 ] }
 malloc-mallocng = { sources = [
   "musl/src/malloc/mallocng/*.c",
@@ -440,6 +458,12 @@ sources = [
   # Replaced in port/src/okm_clock.c (0.26.0): the monotonic and the wall
   # clock read without the system call dispatcher.
   "!musl/src/time/clock_gettime.c",
+  # Replaced in port/src/okm_atexit.c and okm_atfork.c (0.32.0): musl keeps the
+  # functions to run at the end, and those a duplication calls, without the image
+  # each was registered for, and an ok image may end before the program does.
+  "!musl/src/exit/atexit.c",
+  "!musl/src/exit/at_quick_exit.c",
+  "!musl/src/thread/pthread_atfork.c",
   "!musl/src/env/__libc_start_main.c",
   "!musl/src/env/__init_tls.c",
   # Replaced in port/src/okm_start.c (0.27.0): while a snapshot's initialisers

@@ -41,11 +41,6 @@
 #include "pthread_impl.h"
 #include "syscall.h"
 
-void      __okm_set_tp(uintptr_t value);
-void*     __okm_get_self(void);
-void      __okm_set_self(void* value);
-void      __okm_release_context(void);
-
 struct okm_thread {
 	int  (*fn)(void*);
 	void*  arg;
@@ -53,21 +48,60 @@ struct okm_thread {
 	volatile int* ctid;
 	int    tid;
 	struct kal_task task;
+	kal_uintptr context;          /* what openkal knows it by while it runs */
+	int    detached;              /* nobody will join it */
+	void*  image;                 /* whose code the thread runs, held until it has ended */
 	jmp_buf back;                 /* where SYS_exit returns to */
-	volatile int finished;
-	struct okm_thread* next;
 };
 
 /* The context this one is, when it is not the first. The first context has no
  * such record, and the difference is what SYS_exit consults. It is kept beside
  * the thread pointer, in the same table and for the same reason. */
 
-/* Contexts that have finished and whose openkal handle has not yet been
- * released. openkal requires that a context be waited for at most once and
- * that it be waited for at all --- the implementation reclaims the stack it
- * supplied when the wait returns --- while POSIX lets a detached thread be
- * forgotten. The two are reconciled by waiting later rather than never. */
-static struct okm_thread* okm_done;
+/* WHO WAITS FOR A CONTEXT.
+ *
+ * openkal requires that a context be waited for, once: the implementation takes
+ * the stack it supplied back when the wait returns.
+ *
+ * `pthread_join' WAITS FOR THE CONTEXT OF THE THREAD IT JOINS (`__okm_context_over').
+ * The thread has said by then that it ends, as far as this library goes. In an
+ * image that is not all: another image the thread called may have a C library of
+ * its own, which is told of the end by the loader once the context has left ours,
+ * and destroys the thread-local objects it has there. What C++ promises of a join
+ * is that all of them are destroyed.
+ *
+ * POSIX lets a detached thread be forgotten. So ONE THAT ENDS DETACHED WAITS FOR THE
+ * ONE THAT ENDED SO BEFORE IT, as the last thing it does, when it holds nothing and
+ * nobody waits for it: one is left at any time, for the next to end, or for the image.
+ *
+ * NOT WHO BEGINS ONE, as until 0.32.0. `pthread_create' waited for those that had
+ * ended with the list of threads locked. Such a wait is over when the system has
+ * let the context go, and Windows does that under the lock under which it tells of
+ * a thread's end: a thread of the program that ended there and gave back what this
+ * library kept for it waited for the list, and the three went no further. */
+static struct okm_thread* g_ended;
+
+static void wait_for(struct okm_thread* t)
+{
+	if (!t) return;
+	okm_task_join(t->task);
+	okm_kal_free(t, sizeof *t, _Alignof(struct okm_thread));
+}
+
+static struct okm_thread* the_one_before(struct okm_thread* t)
+{
+	return __atomic_exchange_n(&g_ended, t, __ATOMIC_ACQ_REL);
+}
+
+/* The context of a joined thread; there is none for the first one, nor for one this
+ * library did not start. A THREAD MAY JOIN ITSELF where it is the last to hold an
+ * image: the image ends upon it as it leaves, and what the image destroys then may be
+ * the object that joins it. It is left for the next, as a detached one is. */
+void __okm_context_over(void* of)
+{
+	struct okm_thread* const t = of;
+	if (t) wait_for(t->context == OKM_CONTEXT_ID() ? the_one_before(t) : t);
+}
 
 /* THE NUMBERS THE C LIBRARY KNOWS CONTEXTS BY, AND WHY THESE BEGIN SO HIGH.
  *
@@ -87,28 +121,29 @@ static struct okm_thread* okm_done;
  * and end below 2^30, where musl's locks keep their flags. They begin again
  * there: half a thousand million contexts later nothing of the first is left. */
 enum { TID_FIRST = 1 << 29, TID_END = 1 << 30 };
-static int g_tid = TID_FIRST;
+static volatile int g_tid = TID_FIRST;
 
-static void reap(void)
+int __okm_new_tid(void)
 {
-	okm_lock();
-	struct okm_thread** p = &okm_done;
-	while (*p) {
-		struct okm_thread* t = *p;
-		if (!__atomic_load_n(&t->finished, __ATOMIC_ACQUIRE)) { p = &t->next; continue; }
-		*p = t->next;
-		okm_unlock();
-		okm_task_join(t->task);
-		okm_kal_free(t, sizeof *t, _Alignof(struct okm_thread));
-		okm_lock();
-		p = &okm_done;
-	}
-	okm_unlock();
+	int now = __atomic_load_n(&g_tid, __ATOMIC_RELAXED);
+	while (!__atomic_compare_exchange_n(&g_tid, &now, now + 1 == TID_END ? TID_FIRST : now + 1, 1,
+	                                    __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
+	return now;
 }
+
+/* WHERE THE IMAGE THIS LIBRARY IS IN IS CLOSED (0.32.0), every context it started has
+ * returned from it, for each held it, and this is none of them (openkal-image,
+ * docs/images.md): the last is waited for, so that a plugin that starts threads
+ * leaves nothing of them. */
+void __okm_threads_leave(void) { wait_for(__atomic_exchange_n(&g_ended, 0, __ATOMIC_ACQ_REL)); }
+
+/* The copy of a program (`fork') has no other context, and none to wait for. */
+void __okm_threads_forget(void) { g_ended = 0; }
 
 static void entry(void* p)
 {
 	struct okm_thread* t = p;
+	t->context = OKM_CONTEXT_ID();
 	__okm_set_tp((uintptr_t)t->tls);
 	__okm_set_self(t);
 
@@ -126,11 +161,20 @@ static void entry(void* p)
 		kal_uintptr woken = 0;
 		okm_task_wake((const kal_u32*)t->ctid, 1, &woken);
 	}
-	__atomic_store_n(&t->finished, 1, __ATOMIC_RELEASE);
+	/* The record of a detached one is from here on the next one's to release, any
+	 * other's that of who joins it, once this context is over. Its handle is there:
+	 * `pthread_create' holds the list of threads until it has it, and this context
+	 * left the list. */
+	void* const image = t->image;
+	struct okm_thread* const before = t->detached ? the_one_before(t) : 0;
 
 	/* The identity this context was known by may now be given to another, so
 	 * what was recorded against it is withdrawn before it can be. */
 	__okm_release_context();
+	wait_for(before);
+	/* The image may end here, and what it does then is done on this context
+	 * without a record: it is given one, and that ends as well. */
+	if (image) { okm_image_let_go(image); __okm_adopted_end(); }
 }
 
 int __clone(int (*fn)(void*), void* stack, int flags, void* arg, ...)
@@ -143,8 +187,6 @@ int __clone(int (*fn)(void*), void* stack, int flags, void* arg, ...)
 	__builtin_va_end(ap);
 	(void)stack; (void)flags;
 
-	reap();
-
 	struct okm_thread* t = kal_alloc(sizeof *t, _Alignof(struct okm_thread));
 	if (!t) return -EAGAIN;
 	memset(t, 0, sizeof *t);
@@ -154,10 +196,7 @@ int __clone(int (*fn)(void*), void* stack, int flags, void* arg, ...)
 	 * CLONE_PARENT_SETTID, before the system call returns, because the creating
 	 * context uses it immediately; the same ordering is obtained by choosing it
 	 * here rather than letting the created context report it. */
-	okm_lock();
-	t->tid = g_tid;
-	if (++g_tid == TID_END) g_tid = TID_FIRST;
-	okm_unlock();
+	t->tid = __okm_new_tid();
 	if (ptid) *ptid = t->tid;
 
 	/* THE SIZE THE PROGRAM ASKED FOR, WHICH IS HONOURED NOW (openkal 0.16).
@@ -168,25 +207,28 @@ int __clone(int (*fn)(void*), void* stack, int flags, void* arg, ...)
 	 * the size and never less than its own default, so musl's own default of
 	 * 128 KiB does not shrink what a thread had. */
 #ifdef TLS_ABOVE_TP
-	const struct pthread* p = (const void*)((char*)tls - sizeof(struct pthread) - TP_OFFSET);
+	struct pthread* p = (void*)((char*)tls - sizeof(struct pthread) - TP_OFFSET);
 #else
-	const struct pthread* p = tls;
+	struct pthread* p = tls;
 #endif
-	if (okm_task_start_sized(entry, t, p ? p->stack_size : 0, &t->task) != kal_ok) {
+	t->image = p->okm_image;
+	p->okm_context = t;
+	if (okm_task_start_sized(entry, t, p->stack_size, &t->task) != kal_ok) {
 		okm_kal_free(t, sizeof *t, _Alignof(struct okm_thread));
 		return -EAGAIN;
 	}
-
-	okm_lock();
-	t->next = okm_done;
-	okm_done = t;
-	okm_unlock();
 	return t->tid;
 }
 
 syscall_arg_t __okm_task_exit(int code)
 {
 	struct okm_thread* self = (struct okm_thread*)__okm_get_self();
+	if (self == OKM_ADOPTED) {
+		/* It has run its handlers (`pthread_exit'), and there is no operation
+		 * that ends a context from within: only who started this one can. */
+		static const char m[] = "openkal-musl: pthread_exit on a thread this library did not start\n";
+		kal_abort(m, sizeof m - 1);
+	}
 	if (self) longjmp(self->back, 1);
 	/* The first context. Ending it ends the program, which is what the caller
 	 * asked for and what Linux would have done. */
@@ -217,9 +259,11 @@ syscall_arg_t __okm_task_exit(int code)
  * ⇒ The mapping is released from the stack the context is on, and the end is
  * reached the ordinary way. What musl's version guaranteed --- that nothing runs
  * upon the mapping once it is released --- holds without the move, because
- * nothing here ever ran upon it. */
+ * nothing here ever ran upon it. Musl's descriptor of the thread goes with the
+ * mapping, so that the thread was detached is kept here. */
 void __unmapself(void* base, size_t size)
 {
+	((struct okm_thread*)__okm_get_self())->detached = 1;
 	__syscall(SYS_munmap, base, size);
 	__syscall(SYS_exit, 0);
 }
@@ -384,5 +428,5 @@ syscall_arg_t __syscall_cp_asm(volatile void* cancel, syscall_arg_t nr,
 int __okm_current_tid(void)
 {
 	const struct okm_thread* t = __okm_get_self();
-	return t ? t->tid : 0;
+	return t == OKM_ADOPTED ? __pthread_self()->tid : t ? t->tid : 0;
 }

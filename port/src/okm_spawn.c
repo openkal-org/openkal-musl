@@ -698,8 +698,9 @@ int __okm_spawn_common(pid_t* restrict res, const char* restrict path,
 	 * else entirely. Passing it now closes that, and it closes the `fork' route
 	 * as well: a copy that chdir'd has its own `okm_cwd_dir', and the `execve'
 	 * it then performs reaches this line. */
+	const char* const here = where_held ? where_name : okm_cwd_path(where_name);
 	int e = start_program(bound, convey, nulls, want_unit, where_held ? where : okm_cwd_dir,
-	                      where_held ? where_name : okm_cwd_path(), &at, a_ptr, a_len, argc,
+	                      here, &at, a_ptr, a_len, argc,
 	                      e_ptr, e_len, envc, &streams, &child);
 
 	/* THE ONE ENVIRONMENT THAT SPELLS A PROGRAM WITH A SUFFIX IS ANSWERED

@@ -31,6 +31,7 @@ void __pthread_key_atfork(int who)
 int __pthread_key_create(pthread_key_t *k, void (*dtor)(void *))
 {
 	pthread_t self = __pthread_self();
+	OKM_USES(keys);
 
 	/* This can only happen in the main thread before
 	 * pthread_create has been called. */
@@ -84,8 +85,8 @@ void __pthread_tsd_run_dtors()
 		for (i=0; i<PTHREAD_KEYS_MAX; i++) {
 			void *val = self->tsd[i];
 			void (*dtor)(void *) = keys[i];
-			self->tsd[i] = 0;
 			if (val && dtor && dtor != nodtor) {
+				self->tsd[i] = 0;
 				__pthread_rwlock_unlock(&key_lock);
 				dtor(val);
 				__pthread_rwlock_rdlock(&key_lock);

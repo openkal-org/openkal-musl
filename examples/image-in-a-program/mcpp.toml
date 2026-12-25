@@ -1,0 +1,27 @@
+# Programs of this system that use a library published as an ok image, whose C library is
+# this one (library/). They are its tests: each carries the image and is composed as an
+# engine composes one that does (tests/program.h; openkal-image, docs/native.md). CI
+# builds the library once for each architecture and runs the tests on every system, from
+# `images/' here.
+[package]
+name    = "image-in-a-program"
+version = "0.1.0"
+
+[targets.image-in-a-program]
+kind = "lib"
+
+[dependencies]
+openkal     = "^0.27.5"
+openkal-run = { version = "^0.10.0", features = ["native"] }
+
+[dev-dependencies]
+mcpplibs.mtest = "0.5.2"
+
+[build]
+sources = []
+
+# GCC on PE emits a template's static member in each object that uses it, which GNU ld refuses.
+[profile.gnu-odr]
+opt     = 0
+debug   = true
+ldflags = ["-Wl,--allow-multiple-definition"]
