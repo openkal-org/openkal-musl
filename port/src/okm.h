@@ -89,6 +89,7 @@
 #define OKM_MAX_SOCK  128
 #define OKM_MAX_PATH  4096
 #define OKM_MAX_DIRS  64
+#define OKM_MAX_PREOPEN 64    /* directories a program is given, which are no more anywhere */
 #define OKM_DIR_PATH  512
 
 /* The bounds are fixed and exhaustion is refused rather than grown around. A

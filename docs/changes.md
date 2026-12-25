@@ -52,6 +52,13 @@ Newest first, as the README kept them before it was shortened; the README states
 - `<okm_image.h>`: `okm_image_hold` and `okm_image_let_go`, for a run-time above this library that keeps something of an image
   which may be closed.
 
+## What 0.31.6 changes
+
+A program knows every directory it was given, and gives each on to what it starts. Sixteen were kept, in the order the
+environment has them, and nothing was said of the others: a name beneath one of those was not found. A program given the
+places of an environment has more, 42 in the first one looked at, `/tmp` and `/usr` among the last. The most a start gives
+is 64 on every system, and so many are kept. `examples/grants` starts a program with sixty, and that one another.
+
 ## What 0.31.5 changes
 
 A thread never has the number the first context is known by. Threads were counted from 2 and the first context has the
