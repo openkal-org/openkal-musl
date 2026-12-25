@@ -59,6 +59,10 @@ struct pthread {
 	char *dlerror_buf;
 	void *stdio_locks;
 	void *malloc_tc;
+	void *okm_memory;
+	void *okm_objects;
+	void *okm_storage;
+	void *okm_image;
 
 	/* Part 3 -- the positions of these fields relative to
 	 * the end of the structure is external and internal ABI. */
@@ -151,6 +155,14 @@ hidden void __do_cleanup_push(struct __ptcb *);
 hidden void __do_cleanup_pop(struct __ptcb *);
 hidden void __pthread_tsd_run_dtors();
 hidden void __malloc_tc_flush(void);
+
+/* The port's (port/src/okm_adopt.c, port/src/image). */
+hidden extern pthread_t __okm_first;
+hidden void __okm_second_context(void);
+hidden void __okm_adopted_end(void);
+hidden void *__okm_hold_code(void *);
+hidden void __okm_let_go(void *);
+hidden void __okm_image_storage_end(const void *);
 
 hidden void __pthread_key_delete_synccall(void (*)(void *), void *);
 hidden int __pthread_key_delete_impl(pthread_key_t);

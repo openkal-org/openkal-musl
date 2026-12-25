@@ -30,21 +30,31 @@
 #include "pthread_impl.h"
 #include "okm_stat.h"
 
-/* The allocator's start, where the allocator has one (port/src/mimalloc
- * defines it); musl's own needs none. A weak definition rather than a weak
- * reference, which one object format of the three resolves only from a
- * library. The second is what the allocator does once the environment is
- * there, in a program started from a snapshot (0.27.0). */
-__attribute__((__weak__)) hidden void __okm_malloc_init(void) {}
-__attribute__((__weak__)) hidden void __okm_malloc_start(void) {}
+extern __typeof(kal_random_fill) kal_random_fill __attribute__((__weak__));
 
 /* THE SNAPSHOT'S RECORD (okm.h), which the image exports for its runner: zero
  * in every program not run from a snapshot or for one. */
 __attribute__((__visibility__("default"), __used__)) struct okm_snapshot __okrun_snapshot;
 
-void __okm_set_tp(uintptr_t value);
-
 volatile int __thread_list_lock;
+
+/* The first context's descriptor, from which the list of threads begins. */
+hidden pthread_t __okm_first;
+
+/* WHETHER THE PROCESS IS ANOTHER'S (openkal 0.27.5, clause 10.2): a program of the
+ * system carries this library in an image and calls it from threads of its own. A
+ * snapshot is of a program and of no such library, and an implementation of before
+ * claims nothing. */
+int __okm_lent(void)
+{
+	static volatile signed char known;
+	signed char k = known;
+	if (k == 0) {
+		k = !okm_sealing() && (kal_props(KAL_IFACE_PROCESS) & KAL_PROCESS_PROP_LENT) != 0 ? 1 : -1;
+		if (!okm_sealing()) known = k;
+	}
+	return k > 0;
+}
 
 /* musl installs a thread pointer through this on Linux. Here the pointer is a
  * variable rather than a register, so installing it is an assignment; the
@@ -85,14 +95,29 @@ int __init_tp(void* p)
 {
 	pthread_t td = p;
 	td->self = td;
-	if (__set_thread_area(TP_ADJ(p)) < 0) return -1;
+	__okm_first = td;
 	libc.can_do_threads = 1;
 	td->detach_state = DT_JOINABLE;
-	td->tid = (int)OKM_CONTEXT_ID();
-	if (td->tid == 0) td->tid = 1;
 	td->locale = &libc.global_locale;
 	td->robust_list.head = &td->robust_list.head;
 	td->next = td->prev = td;
+	/* IN ANOTHER'S PROCESS NO CONTEXT IS THE FIRST. The one that brings this
+	 * library up is a thread of that program's like any other: it is given a
+	 * descriptor of its own (okm_adopt.c), and may end before the library does.
+	 * This descriptor is then no context's. It stays in the list of threads,
+	 * which is so never empty and never down to one, and the library is that of
+	 * a program with several threads from the start. */
+	if (__okm_lent()) {
+		td->tid = 1;
+		libc.threads_minus_1 = 1;
+		libc.need_locks = 1;
+		__okm_second_context();
+		__okm_contexts_up();
+		return 0;
+	}
+	if (__set_thread_area(TP_ADJ(p)) < 0) return -1;
+	td->tid = (int)OKM_CONTEXT_ID();
+	if (td->tid == 0) td->tid = 1;
 	return 0;
 }
 
@@ -136,15 +161,6 @@ static _Noreturn void okm_no_memory_for(const char* what)
 	kal_abort(m, n);
 }
 
-static char* dup_counted(const char* s, size_t n)
-{
-	char* p = kal_alloc(n + 1, 1);
-	if (!p) return 0;
-	for (size_t i = 0; i < n; i++) p[i] = s[i];
-	p[n] = 0;
-	return p;
-}
-
 /* The arguments and the named values are taken from openkal rather than from
  * the stack the program started on. It is the same information; the difference
  * is that every environment supplies it this way and only one supplies it the
@@ -173,8 +189,8 @@ static void okm_take_args(void)
 		if (total + (kal_uintptr)len + 1 < total) okm_no_memory_for("arguments");
 		total += (kal_uintptr)len + 1;
 	}
-	char** v = kal_alloc((argc + 1) * sizeof(char*), _Alignof(char*));
-	char* block = total ? kal_alloc(total, 1) : 0;
+	char** v = __okm_kept((argc + 1) * sizeof(char*), _Alignof(char*));
+	char* block = total ? __okm_kept(total, 1) : 0;
 	if (!v || (total && !block)) okm_no_memory_for("arguments");
 	int n = 0;
 	char* at = block;
@@ -194,7 +210,7 @@ static void okm_take_args(void)
 	for (char* q = __progname_full; *q; q++) if (*q == '/') __progname = q + 1;
 }
 
-void __okm_init_env(void)
+static void okm_take_env(void)
 {
 	okm_take_args();
 
@@ -224,8 +240,8 @@ void __okm_init_env(void)
 		if (total + entry < total) okm_no_memory_for("variables");
 		total += entry;
 	}
-	char** envp = kal_alloc((n + 1) * sizeof(char*), _Alignof(char*));
-	char* block = total ? kal_alloc(total, 1) : 0;
+	char** envp = __okm_kept((n + 1) * sizeof(char*), _Alignof(char*));
+	char* block = total ? __okm_kept(total, 1) : 0;
 	if (!envp || (total && !block)) okm_no_memory_for("variables");
 	int envc = 0;
 	char* at = block;
@@ -247,7 +263,12 @@ void __okm_init_env(void)
 	__environ = envp;
 }
 
-char** __okm_argv(void) { return g_argv; }
+void __okm_environment(enum okm_event what)
+{
+	if (what == OKM_STARTS || what == OKM_RESUMED) okm_take_env();
+}
+
+char** __okm_argv(void) { OKM_USES(environment); return g_argv; }
 int    __okm_argc(void) { return g_argc; }
 
 /* --- the hand-over ----------------------------------------------------------- */
@@ -293,23 +314,24 @@ weak_alias(libc_start_init, __libc_start_init);
  * the allocator dereferences it without checking, which is correct of it,
  * because on the environment musl was written for the vector always exists.
  *
- * AT_RANDOM is the interesting one. openkal has no source of entropy and this
- * layer does not invent one: the bytes below are derived from the clock and
- * from the address of an object, which makes them unpredictable to a reader of
- * the source and not to an adversary. They are used for the allocator's
- * internal cookie and for the stack canary, and the README records that
- * neither is a security property on this port. */
+ * AT_RANDOM is the interesting one: the bytes the stack's guard and the
+ * allocator's internal cookie are drawn from. They are the environment's
+ * (openkal.random, 0.32.0); where it has none, they are derived from the clock and
+ * from the address of an object, which makes them unpredictable to a reader of the
+ * source and not to an adversary, and the README records that neither is a
+ * security property there. */
 static size_t        g_auxv[7];
 static unsigned char g_random[16];
 
-static void fill_random(void)
+void __okm_random(void* out, size_t n)
 {
+	if (kal_random_fill && kal_random_fill(out, n) == kal_ok) return;
 	kal_u64 x = kal_time_wall() ^ (kal_time_monotonic() * 6364136223846793005u);
 	x ^= (kal_u64)(uintptr_t)&g_random;
 	if (!x) x = 88172645463325252u;
-	for (int i = 0; i < 16; i++) {
+	for (size_t i = 0; i < n; i++) {
 		x ^= x << 13; x ^= x >> 7; x ^= x << 17;
-		g_random[i] = (unsigned char)(x >> 24);
+		((unsigned char*)out)[i] = (unsigned char)(x >> 24);
 	}
 }
 
@@ -345,8 +367,20 @@ static void fill_random(void)
  * we. */
 static int g_libc_up;
 
-/* THE PAGE THIS LIBRARY REPORTS: openkal's granularity as a floor (the
- * reason is in __okm_libc_init). */
+/* THE PAGE THIS LIBRARY REPORTS, which is asked for and not a constant (openkal 0.9):
+ * it is a property of the machine the program RUNS on, and a binary that is
+ * distributed meets quanta of sixteen and sixty-four kilobytes. It is what
+ * `sysconf(_SC_PAGESIZE)' and `st_blksize' report and what a mapping is rounded to.
+ *
+ * AND IT IS NOT THE SAME QUANTITY AS openkal's GRANULARITY, WHICH IS WHAT ASSIGNING IT
+ * DIRECTLY ASSUMED. That is the coarsest quantum a caller must respect, and an
+ * implementation for a machine with no memory management unit answers ONE, correctly:
+ * there is no page, and nothing needs rounding. This library's allocator assumes a
+ * power of two no smaller than its own quantum, and given one it asked for one-byte
+ * extents and the program stopped inside the first allocation large enough to need a
+ * new one (measured over openkal-opensbi, and only there). So openkal's answer is a
+ * FLOOR TO RESPECT rather than the value: at least what the machine requires, at least
+ * what this library requires, and a power of two because both assume one. */
 static void take_page_size(void)
 {
 	kal_uintptr grain = kal_memory_granularity();
@@ -359,30 +393,93 @@ static void take_page_size(void)
 	libc.page_size = grain;
 }
 
-/* WHAT A SNAPSHOT'S INITIALISERS BRING UP (0.27.0, okm.h): the page, the first
- * context's record, the descriptor table's memory and the allocator --- the
- * library's memory, and nothing the start supplies, which the runner making
- * the snapshot refuses. The rest is the second phase's. */
-static void okm_libc_memory(void)
+/* MEMORY THIS LIBRARY KEEPS UNTIL IT LEAVES (okm_parts.h): the vectors of a start,
+ * which a constructor may hold a pointer into; the tables a reader without a lock may
+ * have in hand; the records of contexts, which are used again. A block is preceded by
+ * the word that names the one before it. */
+#define OKM_KEPT_ALIGN 64
+struct kept { struct kept* before; size_t size; };
+static struct kept* g_kept;
+
+void* __okm_kept(size_t size, size_t align)
 {
-	take_page_size();
-	g_auxv[0] = 6  /* AT_PAGESZ */; g_auxv[1] = libc.page_size;
-	g_auxv[2] = 25 /* AT_RANDOM */; g_auxv[3] = (size_t)(uintptr_t)g_random;
-	g_auxv[4] = 0;
-	libc.auxv = g_auxv;
-	__init_tls(0);
-	okm_table_init_memory();
-	__okm_malloc_init();
+	if (align > OKM_KEPT_ALIGN || size > SIZE_MAX - OKM_KEPT_ALIGN) return 0;
+	struct kept* const k = kal_alloc(size + OKM_KEPT_ALIGN, OKM_KEPT_ALIGN);
+	if (!k) return 0;
+	memset(k, 0, size + OKM_KEPT_ALIGN);
+	k->size = size + OKM_KEPT_ALIGN;
+	k->before = __atomic_load_n(&g_kept, __ATOMIC_RELAXED);
+	while (!__atomic_compare_exchange_n(&g_kept, &k->before, k, 1, __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {}
+	return (char*)k + OKM_KEPT_ALIGN;
 }
+
+/* THE MACHINE: the page, the random bytes, the vector musl reads both from; and what
+ * this library kept, which is given back last of all. */
+void __okm_machine(enum okm_event what)
+{
+	switch (what) {
+	case OKM_STARTS:
+	case OKM_SEALED:
+		take_page_size();
+		g_auxv[0] = 6  /* AT_PAGESZ */; g_auxv[1] = libc.page_size;
+		g_auxv[2] = 25 /* AT_RANDOM */; g_auxv[3] = (size_t)(uintptr_t)g_random;
+		g_auxv[4] = 0;
+		libc.auxv = g_auxv;
+		if (what == OKM_SEALED) break;
+		/* fall through */
+	case OKM_RESUMED:
+		__okm_random(g_random, sizeof g_random);
+		break;
+	case OKM_LEAVES:
+		while (g_kept) {
+			struct kept* const k = g_kept;
+			g_kept = k->before;
+			okm_kal_free(k, k->size, OKM_KEPT_ALIGN);
+		}
+		break;
+	default:
+		break;
+	}
+}
+
+hidden void __okm_threads_leave(void);      /* okm_thread.c */
+
+/* THE FIRST CONTEXT'S RECORD, and of the context a snapshot's initialisers ran on,
+ * which becomes this one. What is a context's own ends in the parts that keep it, and
+ * its record where it ends (okm_adopt.c, `__pthread_exit'). */
+void __okm_contexts(enum okm_event what)
+{
+	if (what == OKM_STARTS || what == OKM_SEALED) {
+#if OKM_IMAGE
+		__okm_ask_to_be_told();
+#endif
+		__init_tls(0);
+	} else if (what == OKM_RESUMED) {
+		__okm_rebind_context((kal_uintptr)__okrun_snapshot.context);
+		pthread_t td = __pthread_self();
+		td->tid = (int)OKM_CONTEXT_ID();
+		if (td->tid == 0) td->tid = 1;
+	} else if (what == OKM_LEAVES) {
+		__okm_threads_leave();
+	}
+}
+
+#if !OKM_IMAGE
+/* In an image the guard is a variable of its own (port/src/image/okm_state.c). */
+__attribute__((__no_stack_protector__)) void __okm_guard(enum okm_event what)
+{
+	if (what == OKM_STARTS || what == OKM_RESUMED) __init_ssp(g_random);
+}
+#endif
 
 /* THE SECOND PHASE'S ENTRY, which the runner calls (openkal-image 0.4,
  * docs/snapshot.md).
  *
- * In a program started from a snapshot (phase 2): the context the initialisers
- * ran on becomes this one, and what the start supplies is taken --- randomness
- * and the stack's guard, the arguments and the named values, the streams and
- * the directories, the measurement --- and then the allocator's own. The
- * stack's guard changes here, so this function keeps none.
+ * In a program started from a snapshot (phase 2): each part takes what the start
+ * supplies --- the context the initialisers ran on becomes this one; randomness and
+ * the stack's guard, the arguments and the named values, the streams and the
+ * directories, the measurement; and then the allocator's own. The stack's guard
+ * changes here, so this function keeps none.
  *
  * In the runner making the snapshot (phase 1), once the initialisers have run:
  * what they did that a snapshot cannot hold is reported by asking for what the
@@ -394,18 +491,7 @@ __attribute__((__visibility__("default"), __no_stack_protector__)) void __okrun_
 		if (__environ) (void)kal_env_var_count();
 		return;
 	}
-	if (__okrun_snapshot.phase != 2) return;
-	__okm_rebind_context((kal_uintptr)__okrun_snapshot.context);
-	pthread_t td = __pthread_self();
-	td->tid = (int)OKM_CONTEXT_ID();
-	if (td->tid == 0) td->tid = 1;
-	fill_random();
-	__okm_init_env();
-	__init_ssp(g_random);
-	okm_table_init_streams();
-	okm_trace_banner();
-	__okm_prof_init();
-	__okm_malloc_start();
+	if (__okrun_snapshot.phase == 2) __okm_tell(OKM_RESUMED);
 }
 
 /* A NAMED VALUE ASKED FOR WHILE A SNAPSHOT'S INITIALISERS RUN: asked of the
@@ -452,75 +538,19 @@ char* getenv(const char* name)
 	return 0;
 }
 
-/* THE STACK'S GUARD CHANGES HERE (__init_ssp), so this function keeps none: a
- * guard placed on entry would be compared with another on return. */
+/* EVERY PART IS TOLD THAT THE PROGRAM BEGINS, in their order (okm_parts.h): the machine
+ * before what is made of its page, the named values before what reads one (the
+ * allocator's options, the trace a program may ask for), the first context before
+ * whatever sets an error value, and the allocator before any initialiser of the
+ * program can allocate on a second context.
+ *
+ * The stack's guard changes on the way, so this function keeps none: a guard placed on
+ * entry would be compared with another on return. */
 __attribute__((__no_stack_protector__)) void __okm_libc_init(void)
 {
 	if (g_libc_up) return;
 	g_libc_up = 1;
-	if (okm_sealing()) { okm_libc_memory(); return; }
-
-	/* THE PAGE WAS FIXED WHEN THIS LIBRARY WAS BUILT AND IS NOW ASKED FOR.
-	 *
-	 * It was the constant 4096 here and again in the auxiliary vector below,
-	 * and it is what this library reports as `sysconf(_SC_PAGESIZE)', what it
-	 * rounds a mapping to, and what it reports as `st_blksize'. On a machine
-	 * whose quantum is sixteen or sixty-four kilobytes --- which is what a
-	 * binary that is distributed rather than built in place meets --- every one
-	 * of those was wrong, and nothing reported it.
-	 *
-	 * openkal 0.9 carries the value because it is a property of the machine the
-	 * program RUNS on and not of the machine it was built for. */
-	/* AND IT IS NOT THE SAME QUANTITY AS THIS LIBRARY'S PAGE SIZE, WHICH
-	 * IS WHAT ASSIGNING IT DIRECTLY ASSUMED.
-	 *
-	 * openkal's granularity is the coarsest quantum a caller must respect. An
-	 * implementation for a machine with no memory management unit answers ONE,
-	 * correctly: there is no page, and nothing needs rounding.
-	 *
-	 * `libc.page_size' is a different thing wearing the same name. This library
-	 * rounds heap growth to it, reports it as `sysconf(_SC_PAGESIZE)' and as
-	 * `st_blksize', and its allocator's arithmetic assumes a power of two no
-	 * smaller than its own quantum. Given one, the allocator asked for
-	 * one-byte extents and the program stopped inside the first allocation
-	 * large enough to need a new one.
-	 *
-	 * MEASURED, AND ONLY ON THE MACHINE THAT ANSWERS THAT WAY. Over
-	 * openkal-opensbi the same-source example printed three of its four lines
-	 * and stopped --- containers, exceptions and unwinding all held, and the
-	 * fourth line was the first to format a string. Over openkal-linux, whose
-	 * answer is 4096, nothing was wrong.
-	 *
-	 * So this takes openkal's answer as a FLOOR TO RESPECT rather than as the
-	 * value: at least what the machine requires, at least what this library
-	 * requires, and a power of two because both assume one. */
-	take_page_size();
-	fill_random();
-	g_auxv[0] = 6  /* AT_PAGESZ */; g_auxv[1] = libc.page_size;
-	g_auxv[2] = 25 /* AT_RANDOM */; g_auxv[3] = (size_t)(uintptr_t)g_random;
-	g_auxv[4] = 0;
-	libc.auxv = g_auxv;
-
-	__okm_init_env();
-	__init_tls(0);
-	__init_ssp(g_random);
-	okm_table_init();
-
-	/* AFTER THE ENVIRONMENT IS READABLE AND BEFORE THE PROGRAM RUNS. The
-	 * banner asks openkal for a named value, so it cannot precede
-	 * __okm_init_env; and it must precede main, because the question it
-	 * answers -- which version is this -- is asked by a reader of the
-	 * program's output, who cannot be sure the variable took effect if the
-	 * only evidence is a report that may never be produced. */
-	okm_trace_banner();
-
-	/* The cells a measurement reads (okm_stat.h), before anything is counted,
-	 * and then the allocator, if it is one that starts (port/src/mimalloc):
-	 * after the environment is readable, because it reads its options there,
-	 * and before any initialiser of the program can allocate on a second
-	 * context. */
-	__okm_prof_init();
-	__okm_malloc_init();
+	__okm_tell(okm_sealing() ? OKM_SEALED : OKM_STARTS);
 }
 
 int __libc_start_main(int (*main_fn)(int, char**, char**), int argc, char** argv,

@@ -1,0 +1,19 @@
+# A library published as an ok image with its C library in it: one file for each
+# architecture, which a program of any system uses (../mcpp.toml).
+[package]
+name    = "words"
+version = "0.1.0"
+
+[dependencies]
+openkal-musl = { path = "../../.." }
+
+[targets.words]
+kind = "shared"
+
+# The image form: the platform states everything an image needs but its C
+# library, which is this package, here by path. A C library has no C++
+# run-time, and this package's own feature `image-builtins' is the compiler's
+# run-time.
+[target.'cfg(os = "openkal")'.layers]
+compiler-runtime = false
+"c++-abi"        = false

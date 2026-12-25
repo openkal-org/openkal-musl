@@ -191,6 +191,7 @@ struct okm_desc* okm_desc_of(int fd);
 long okm_map_file(void* addr, size_t len, int prot, int flags, int fd, long long off);
 int  okm_map_unmap(void* addr, size_t len, long* result);
 int  okm_map_sync(void* addr, size_t len, long* result);
+void okm_map_leave(void);                /* every one of them (okm_region.c) */
 
 /* Anonymous memory over `openkal.region' (okm_region.c, 0.26.0). The first
  * answers ENOSYS where the implementation provides no regions, and the caller
@@ -205,12 +206,6 @@ int  okm_fd_bind(int fd, int kind, kal_uintptr stream,
 int  okm_fd_dup(int fd, int newfd, int cloexec); /* newfd < 0: lowest free     */
 int  okm_fd_cloexec(int fd, int on);
 int  okm_fd_get_cloexec(int fd);
-void okm_table_init(void);
-/* The table's two halves (0.27.0): its memory, and the streams and directories
- * the environment supplies --- the second asked of the environment, which a
- * snapshot's initialisers do not (okm_start.c). */
-void okm_table_init_memory(void);
-void okm_table_init_streams(void);
 
 /* THE SNAPSHOT OF A STARTED IMAGE (0.27.0; openkal-image 0.4, docs/snapshot.md).
  *
@@ -240,6 +235,9 @@ extern struct okm_snapshot __okrun_snapshot;
 
 static inline int okm_sealing(void) { return __okrun_snapshot.phase == 1; }
 
+/* Whether the process is another program's (okm_start.c). */
+int __okm_lent(void);
+
 /* Whether memory was the snapshot's: obtained while the initialisers ran, and
  * not the environment's to take back. */
 static inline int okm_from_snapshot(const void* p)
@@ -258,6 +256,27 @@ static inline void okm_kal_free(void* p, kal_uintptr n, kal_uintptr align)
 /* The context the snapshot's initialisers ran on, become the calling one
  * (okm_context.c). */
 void __okm_rebind_context(kal_uintptr from);
+
+/* THE STATE OF EACH CONTEXT (okm_context.c), by the identity openkal gives it. A
+ * context this library started has recorded its thread's descriptor, and one it
+ * did not --- a thread of a program of the system that called this image, a task a
+ * program started through openkal itself --- is given one when it first needs it
+ * (okm_adopt.c). `__okm_held_tp' answers zero for a context that has none, and
+ * gives it none. `OKM_ADOPTED' is what the port's own record is of one that was
+ * given its descriptor so: it is released when the context's end is told
+ * (`okrt_thread_end'), and is not this library's to end. */
+uintptr_t __okm_get_tp(void);
+uintptr_t __okm_held_tp(void);
+void      __okm_set_tp(uintptr_t value);
+void*     __okm_get_self(void);
+void      __okm_set_self(void* value);
+void      __okm_release_context(void);
+void      __okm_contexts_up(void);
+void      __okm_contexts_copied(uintptr_t tp, void* self);
+uintptr_t __okm_adopt(void);
+#define OKM_ADOPTED ((void*)1)
+/* A number no other context has (okm_thread.c). */
+int       __okm_new_tid(void);
 
 /* Announces this library's version on the standard error stream, and only
  * when OPENKAL_MUSL_TRACE asks for it. Called once from startup rather than
@@ -306,7 +325,11 @@ int okm_null_name(int dirfd, const char* path);
  * every operation relative to a directory the program holds, so the notion of
  * a current one is the program's and is kept here. */
 extern struct kal_dir okm_cwd_dir;
-const char* okm_cwd_path(void);
+/* Its name, or null where it has none. `now' is OKM_MAX_PATH bytes, in which the
+ * name is given where it is another program's (okm_fd.c). */
+const char* okm_cwd_path(char* now);
+/* What the call that reports it answers: the bytes written, or a negated error. */
+long okm_cwd_report(char* out, size_t cap);
 
 /* Changes the working directory to a name, or to a descriptor that names one.
  * Returns 0 or a negated error value. */
@@ -405,7 +428,13 @@ int okm_preopen(int index, struct kal_dir* dir, const char** name, size_t* len);
  * the width of an argument is stated in one place. */
 #include "syscall_arch.h"
 
-/* Startup, in the order it happens. */
-void __okm_init_env(void);
+/* What happens is told to the parts of this library, of which one image may hold some
+ * (syscall_arch.h includes the header of them as well, for musl's sources). */
+#include "okm_parts.h"
+/* Random bytes: the environment's, or what the clock gives where it has none. */
+void __okm_random(void* out, size_t n);
+/* In an image: the loader is asked to tell what cannot be seen from here
+ * (port/src/image/okm_run_time.c). */
+void __okm_ask_to_be_told(void);
 
 #endif

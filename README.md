@@ -6,7 +6,7 @@ package is that port, so the claim can be checked rather than repeated.
 
 ```toml
 [dependencies]
-openkal-musl = "^0.31.0"          # a C program
+openkal-musl = "^0.32.0"          # a C program
 
 [build]
 cxx_runtime = "host-coupled"      # a C program: the build tool embeds no C++ runtime of its own
@@ -17,7 +17,7 @@ error, not a redundancy):
 
 ```toml
 [dependencies]
-openkal-llvm-runtime = "^0.22.0"  # carries openkal-musl 0.31
+openkal-llvm-runtime = "^0.23.0"  # carries openkal-musl 0.32
 ```
 
 Most programs reach both through [openkal-platform](https://github.com/openkal-org/openkal-platform),
@@ -25,8 +25,8 @@ whose version group states them as the `c-abi` and C++ layers.
 
 | | |
 |---|---|
-| Release | 0.31.5, for the openkal 0.27 family |
-| Beneath it | openkal ^0.27, and the implementation it needs, which it names itself: Linux ^0.28, macOS ^0.25, Windows ^0.24, FreeBSD ^0.3, UEFI ^0.14, DOS ^0.4, OpenSBI ^0.11, openkal-ld ^0.9 for an image |
+| Release | 0.32.0, for the openkal 0.27 family |
+| Beneath it | openkal ^0.27, and the implementation it needs, which it names itself: Linux ^0.28, macOS ^0.25, Windows ^0.24, FreeBSD ^0.3, UEFI ^0.14, DOS ^0.4, OpenSBI ^0.11, openkal-ld ^0.10 for an image |
 | Presents | POSIX on every target, Windows included (`__unix__`, no `_WIN32`; LP64; 32-bit `wchar_t`), stated in the manifest's `[c-abi]` |
 | Allocator | mimalloc (`malloc-mimalloc`), or musl's own (`malloc-mallocng`) |
 
@@ -41,7 +41,9 @@ unmodified. What is absent is refused: an operation a backend declines reports `
 ## Documentation
 
 [Design notes](docs/design.md): the C environment presented, what was changed in musl, what a program
-gets and what it does not, verification. [Changes](docs/changes.md): what each release changed.
+gets and what it does not, verification. [This C library in an ok image](docs/images.md): the parts an
+image holds, its beginning and end, threads and processes that are another program's, `dlopen`.
+[Changes](docs/changes.md): what each release changed.
 
 ## License
 

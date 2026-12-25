@@ -2458,14 +2458,7 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 #endif
 	case SYS_fchmodat: return do_chmod((int)a1, (const char*)a2, (mode_t)a3);
 
-	case SYS_getcwd: {
-		const char* p = okm_cwd_path();
-		const size_t n = slen(p) + 1;
-		if ((size_t)a2 < n) return -ERANGE;
-		char* out = (char*)a1;
-		for (size_t i = 0; i < n; i++) out[i] = p[i];
-		return (syscall_arg_t)n;
-	}
+	case SYS_getcwd: return okm_cwd_report((char*)a1, (size_t)a2);
 	case SYS_chdir:  return okm_chdir(AT_FDCWD, (const char*)a1);
 	case SYS_fchdir: return okm_chdir((int)a1, 0);
 

@@ -867,3 +867,69 @@ to its low half. A caller of `syscall` passes `long`s and pointers, four bytes
 each on i386, so reading the wider word took two arguments as one (measured: a
 `syscall(SYS_renameat2, ...)` reached the dispatcher with its directory as its
 name). Each is read as `intptr_t`, the width of what was passed, and widened.
+
+## What a thread and an image have, and where they end (0.32.0)
+
+### `src/internal/pthread_impl.h`, four fields
+
+`okm_memory`, `okm_objects`, `okm_storage` and `okm_image`, before the fields whose position is an interface: the memory of a
+descriptor this port gave a context musl did not start (`port/src/okm_adopt.c`), the thread-local objects and variables of a
+thread of an ok image (`port/src/image/okm_thread_local.c`), and the image whose function the thread runs, which it holds. The
+header declares the port's functions that musl's sources call.
+
+### `src/thread/pthread_create.c`
+
+```diff
+-	__pthread_tsd_run_dtors();
+-
+-	__malloc_tc_flush();
++	__okm_tell(OKM_THREAD_ENDS);
+...
+-	if (!libc.threaded) {
+-		for (FILE *f=*__ofl_lock(); f; f=f->next)
+-		... (the streams' locks, the first thread's keys, libc.threaded)
+-	}
++	if (!libc.threaded) __okm_second_context();
+...
++	new->okm_image = __okm_hold_code((void *)(uintptr_t)entry);
+...
+ 	if (ret < 0) {
++		__okm_let_go(new->okm_image);
+```
+
+What is done as a thread ends, and before the second one begins, is the same for a context musl did not start, so it is in one
+place (`port/src/okm_parts.c`). The placeholders for stdio's and the keys' names, which only that block used, went with it. The
+block also unblocked the signals musl's own threads send each other and registered the memory barrier of one kernel: this port
+sends no signal, and the registration is a call it refuses.
+
+### `src/thread/pthread_key_create.c`, two lines
+
+```diff
+-			self->tsd[i] = 0;
+ 			if (val && dtor && dtor != nodtor) {
++				self->tsd[i] = 0;
+```
+
+POSIX clears the value of a key that has a destructor before it is called. musl clears every key's, and the embedded allocator
+finds a thread's heap under one that has none: with it cleared, the first allocation of another key's destructor made the ending
+thread a second heap. The second line is `OKM_USES(keys)`.
+
+### `OKM_USES`, one line each in four sources
+
+`src/thread/pthread_key_create.c`, `src/stdio/__towrite.c` and `src/stdio/__toread.c` name the part of the library they use
+(`port/src/okm_parts.h`), by which an image holds the parts it uses. The line emits a relocation that changes nothing in an
+image, and nothing elsewhere.
+
+### `src/internal/stdio_impl.h`, one condition
+
+`__overflow` and `__uflow` are declared `protected` in a position-independent build, which exports them from every image: an
+image that exported them held stdio whether it used it or not. In an image they have the visibility the build states.
+
+### The sources replaced
+
+| Source | Where | Replaced by |
+|---|---|---|
+| `src/exit/atexit.c` | every target | `port/src/okm_atexit.c`: each function is kept with the image it was registered for |
+| `src/exit/exit.c` | images | `port/src/image/okm_run_time.c`: the end of the program is asked of the loader |
+| `src/internal/libc.c`, `src/env/__environ.c`, `src/env/__stack_chk_fail.c` | images | `port/src/image/okm_state.c`: the same definitions, each naming the part that brings it up |
+| `src/ldso/dlerror.c` | images | `port/src/image/okm_images.c`: a thread-local variable, where musl keeps it in the thread's record for every program |

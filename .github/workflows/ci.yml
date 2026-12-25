@@ -1440,6 +1440,7 @@ jobs:
             ( cd examples/image-dlopen/plugin && mcpp build --target "$arch-openkal" )
             ( cd examples/image-dlopen && mcpp build --target "$arch-openkal" )
             ( cd examples/image-early-constructor && mcpp build --target "$arch-openkal" )
+            ( cd examples/image-in-a-program/library && mcpp build --release --target "$arch-openkal" )
             ( cd examples/malloc-threads && mcpp build --release --target "$arch-openkal" )
             ( cd examples/strings && mcpp build --target "$arch-openkal" )
             ( cd examples/image-names && mcpp build --target "$arch-openkal" )
@@ -1449,6 +1450,7 @@ jobs:
             cp examples/image-dlopen/plugin/target/"$arch"-openkal/*/bin/libplug.okso "out/$arch/"
             cp examples/image-dlopen/target/"$arch"-openkal/*/bin/image-dlopen.oke "out/$arch/"
             cp examples/image-early-constructor/target/"$arch"-openkal/*/bin/image-early-constructor.oke "out/$arch/"
+            cp examples/image-in-a-program/library/target/"$arch"-openkal/*/bin/libwords.okso "out/$arch/"
             cp examples/malloc-threads/target/"$arch"-openkal/*/bin/malloc-threads.oke "out/$arch/"
             cp examples/strings/target/"$arch"-openkal/*/bin/strings.oke "out/$arch/"
             cp examples/image-names/target/"$arch"-openkal/*/bin/image-names.oke "out/$arch/"
@@ -1459,6 +1461,9 @@ jobs:
             cp tests/mtest_protocol.h out/
           done
           (cd out && sha256sum */* | tee SHA256SUMS)
+          # AN IMAGE HOLDS THE PARTS OF THE LIBRARY IT USES (0.32.0, port/src/okm_parts.h): the plugin has no
+          # C library, the library is one that uses most of it, and neither is as large as every image was.
+          ls -l out/x86_64
       - uses: actions/upload-artifact@v4
         with: { name: musl-images, path: out }
 
@@ -1555,6 +1560,14 @@ jobs:
           counted=$(env "${vars[@]}" "$OKRUN" "out/$a/vectors.oke" count "${args[@]}" | tr -d '\r')
           echo "the image counted: $counted"
           test "$counted" = "1000 1000 1000 1000" || { echo "::error::vectors: the image counted $counted"; exit 1; }
+
+      # A LIBRARY IMAGE WITH THIS C LIBRARY IN IT, USED BY PROGRAMS OF THIS SYSTEM (0.32.0): their
+      # threads, their process, the end of the program and of the image (docs/images.md).
+      - name: Programs of this system that use a library image
+        run: |
+          mkdir -p examples/image-in-a-program/images
+          cp 'out/${{ matrix.arch }}/libwords.okso' examples/image-in-a-program/images/
+          (cd examples/image-in-a-program && mcpp test)
 
       # THE PRIMITIVES OF THE IMAGE AGAINST THE SYSTEM'S OWN C LIBRARY, on
       # the system the image runs on (the design's L1: the image at most 1.15

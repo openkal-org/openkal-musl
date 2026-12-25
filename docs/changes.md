@@ -2,6 +2,33 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.32.0 changes (openkal 0.27.5, openkal-image 0.10.0)
+
+[This C library in an ok image](images.md) describes what the first four result in.
+
+- **One process has one loader.** `dlopen` and its family were a loader inside this library, which knew nothing of the
+  images `okrun` had loaded: a plugin whose run-time was in the process already was refused for the want of it, or brought a
+  second one. They ask the process's loader now. `dl_iterate_phdr` lists every image of the process, so an exception thrown
+  in one image is unwound through another.
+- **An image ends as one.** `__cxa_finalize` did nothing, as in a static program: a plugin with a static object that was
+  closed ended the program at its end, on code that was gone. What an image registered runs as it is closed, and an image
+  that holds this library gives back its memory, its descriptors and its threads.
+- **A thread this library did not start is given its state** at its first use of it. It ended the program (`this execution
+  context has no per-context state`): a library image could not be called by the threads of a program of the system. The
+  record of contexts had 512 entries and grows with their number.
+- **An image holds the parts of the library it uses** (`port/src/okm_parts.h`). An image of one addition was 730 KB.
+- In another's process (openkal clause 10.2) a relative name begins where the program works at that moment. The directory
+  was taken once, as the image was opened.
+- `free`, `calloc`, `realloc`, `aligned_alloc` and `malloc_usable_size` are weak on ELF as `malloc` was, so a program that
+  defines its own allocation functions links.
+- The stack's guard and the allocator's cookie are drawn from `openkal.random` where the implementation has it. They were
+  derived from the clock. A frame whose guard was written over ends the program with a sentence, where it was a fault.
+- A thread's end reaches the allocator after the destructors of its keys. Before, a destructor that allocated gave the
+  ending thread a second heap.
+- A relative name that ascends out of a directory whose own name is not known is refused (`EACCES`). It was taken for a name
+  beneath that directory.
+- Emulated thread-local variables take no `pthread` key: an image had room for 128 of them.
+
 ## What 0.31.5 changes
 
 A thread never has the number the first context is known by. Threads were counted from 2 and the first context has the

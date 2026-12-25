@@ -16,6 +16,7 @@
 #define OKM_STAT_H
 
 #include <openkal/types.h>
+#include "okm_parts.h"
 
 enum okm_stat {
 	OKM_STAT_MALLOC_CALLS,      /* allocations requested of the allocator     */
@@ -35,12 +36,11 @@ enum okm_stat {
 __attribute__((__visibility__("hidden"))) extern int __okm_prof_on;
 __attribute__((__visibility__("hidden"))) extern volatile kal_u64 __okm_stat[OKM_STAT_COUNT];
 
-/* Registers the cells where a measurement records this program. */
 __attribute__((__visibility__("hidden"))) extern const char* const __okm_stat_names[OKM_STAT_COUNT];
-__attribute__((__visibility__("hidden"))) void __okm_prof_init(void);
 
 static inline void okm_stat_add(enum okm_stat i, kal_u64 n)
 {
+	OKM_USES(counters);
 	if (__builtin_expect(__okm_prof_on, 0))
 		__atomic_fetch_add(&__okm_stat[i], n, __ATOMIC_RELAXED);
 }

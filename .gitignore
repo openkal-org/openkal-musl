@@ -21,6 +21,8 @@ Thumbs.db
 # What the examples write while they run.
 sample.txt
 *.tmp
+# The image its tests carry, which CI builds and places there.
+examples/image-in-a-program/images/
 
 # What tools/run-probe.sh writes beside an example it is running.
 run.log

@@ -67,9 +67,7 @@ _Noreturn void __pthread_exit(void *result)
 		f(x);
 	}
 
-	__pthread_tsd_run_dtors();
-
-	__malloc_tc_flush();
+	__okm_tell(OKM_THREAD_ENDS);
 
 	__block_app_sigs(&set);
 
@@ -223,18 +221,6 @@ static int start_c11(void *p)
 /* pthread_key_create.c overrides this */
 static volatile size_t dummy = 0;
 weak_alias(dummy, __pthread_tsd_size);
-static void *dummy_tsd[1] = { 0 };
-weak_alias(dummy_tsd, __pthread_tsd_main);
-
-static FILE *volatile dummy_file = 0;
-weak_alias(dummy_file, __stdin_used);
-weak_alias(dummy_file, __stdout_used);
-weak_alias(dummy_file, __stderr_used);
-
-static void init_file_lock(FILE *f)
-{
-	if (f && f->lock<0) f->lock = 0;
-}
 
 int __pthread_create(pthread_t *restrict res, const pthread_attr_t *restrict attrp, void *(*entry)(void *), void *restrict arg)
 {
@@ -250,18 +236,7 @@ int __pthread_create(pthread_t *restrict res, const pthread_attr_t *restrict att
 
 	if (!libc.can_do_threads) return ENOSYS;
 	self = __pthread_self();
-	if (!libc.threaded) {
-		for (FILE *f=*__ofl_lock(); f; f=f->next)
-			init_file_lock(f);
-		__ofl_unlock();
-		init_file_lock(__stdin_used);
-		init_file_lock(__stdout_used);
-		init_file_lock(__stderr_used);
-		__syscall(SYS_rt_sigprocmask, SIG_UNBLOCK, SIGPT_SET, 0, _NSIG/8);
-		self->tsd = (void **)__pthread_tsd_main;
-		__membarrier_init();
-		libc.threaded = 1;
-	}
+	if (!libc.threaded) __okm_second_context();
 	if (attrp && !c11) attr = *attrp;
 
 	__acquire_ptc();
@@ -330,6 +305,7 @@ int __pthread_create(pthread_t *restrict res, const pthread_attr_t *restrict att
 	new->robust_list.head = &new->robust_list.head;
 	new->canary = self->canary;
 	new->sysinfo = self->sysinfo;
+	new->okm_image = __okm_hold_code((void *)(uintptr_t)entry);
 
 	/* Setup argument structure for the new thread on its stack.
 	 * It's safe to access from the caller only until the thread
@@ -385,6 +361,7 @@ int __pthread_create(pthread_t *restrict res, const pthread_attr_t *restrict att
 	__release_ptc();
 
 	if (ret < 0) {
+		__okm_let_go(new->okm_image);
 		if (map) __munmap(map, size);
 		return -ret;
 	}

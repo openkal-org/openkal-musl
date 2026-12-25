@@ -49,10 +49,6 @@
 
 /* okm_context.c --- where the state belonging to one execution context is kept,
  * keyed on the identity openkal gives that context. */
-uintptr_t __okm_get_tp(void);
-void      __okm_set_tp(uintptr_t);
-void*     __okm_get_self(void);
-void      __okm_set_self(void*);
 
 /* Weak, by the rule okm_net.c states: `openkal.space' is optional --- no
  * bare-metal backend has a second address space to make --- and a strong
@@ -169,8 +165,7 @@ syscall_arg_t __okm_fork(void)
 		/* THIS IS THE FIRST THING THE COPY DOES, AND THE ORDER IS THE POINT.
 		 * `okm_unlock' is an atomic store and touches no per-context state;
 		 * everything after it does. */
-		__okm_set_tp(g_carried_tp);
-		__okm_set_self(g_carried_self);
+		__okm_contexts_copied(g_carried_tp, g_carried_self);
 		/* The entries in the child table name programs the ORIGINAL started,
 		 * and POSIX is explicit that a duplicate has no children. okm_syscall.c
 		 * records what keeping them would cost. */

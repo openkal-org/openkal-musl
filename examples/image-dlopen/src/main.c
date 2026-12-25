@@ -1,5 +1,5 @@
-/* `dlopen' in an ok image: eleven observations of libokld placing another
- * image beneath openkal-musl. The image to place is the first argument. */
+/* `dlopen' and its family in an ok image: one loader has the images of the process, and
+ * the program asks it (openkal-image, oki.h). The image to place is the first argument. */
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <link.h>
@@ -17,13 +17,18 @@ static int doubled_by_host(int v) { return v * 10; }
 static int closed;
 static void on_close(void) { closed = 1; }
 
-struct seen { int objects; int plugin; };
+/* Exported, as a program's names are to what it opens. */
+__attribute__((visibility("default"))) int of_the_program = 7;
+
+struct seen { int objects; int plugin; unsigned long long came, went; };
 static int count(struct dl_phdr_info* info, size_t size, void* data)
 {
 	(void)size;
 	struct seen* s = data;
 	s->objects++;
 	if (info->dlpi_name && strstr(info->dlpi_name, "libplug")) s->plugin = 1;
+	s->came = info->dlpi_adds;
+	s->went = info->dlpi_subs;
 	return 0;
 }
 
@@ -50,10 +55,22 @@ int main(int argc, char** argv)
 	Dl_info info;
 	check(dladdr((void*)twice, &info) && info.dli_fname && strstr(info.dli_fname, "libplug")
 	      && info.dli_fbase != 0, "dladdr names the image an address is in");
+	check(info.dli_sname && !strcmp(info.dli_sname, "plug_twice") && info.dli_saddr == (void*)twice,
+	      "and the name that is there");
+	check(dladdr((char*)&info, &(Dl_info){ 0 }) == 0, "an address in no image has none");
 
-	struct seen s = { 0, 0 };
+	struct seen s = { 0 };
 	dl_iterate_phdr(count, &s);
 	check(s.objects >= 2 && s.plugin, "dl_iterate_phdr reports this image and the placed one");
+
+	void* const self = dlopen(0, RTLD_NOW);
+	check(self && dlsym(self, "of_the_program") == &of_the_program, "the program is opened by no name");
+	check(dlsym(RTLD_DEFAULT, "of_the_program") == &of_the_program, "and its names are found by default");
+	check(dlsym(RTLD_DEFAULT, "plug_twice") == 0, "the placed image's are not");
+	check(dlopen(argv[1], RTLD_NOW | RTLD_NOLOAD) == h, "the same file is the same image");
+	void* const seen_by_all = dlopen(argv[1], RTLD_NOW | RTLD_GLOBAL);
+	check(seen_by_all == h && dlsym(RTLD_DEFAULT, "plug_twice") == (void*)twice, "opened for all, its names are found by default");
+	check(dlclose(h) == 0 && dlclose(h) == 0 && !closed, "it stays while one holds it");
 
 	int (*call)(int (*)(int), int) = (int (*)(int (*)(int), int))dlsym(h, "plug_call");
 	check(call && call(doubled_by_host, 4) == 41, "the placed image calls back into this one");
@@ -64,6 +81,12 @@ int main(int argc, char** argv)
 	void (**hook)(void) = dlsym(h, "plug_on_close");
 	if (hook) *hook = on_close;
 	check(dlclose(h) == 0 && closed, "dlclose runs its destructor");
+	struct seen after = { 0 };
+	dl_iterate_phdr(count, &after);
+	check(!after.plugin && after.objects == s.objects - 1 && after.went == s.went + 1 && after.came == s.came,
+	      "the image is no longer listed, and the list says that it changed");
+	check(dlclose(h) != 0 && dlerror() != 0 && dlerror() == 0, "a handle that was closed is reported, once");
+	check(dlopen(argv[1], RTLD_NOW | RTLD_NOLOAD) == 0, "and the image is not there to be opened again without its file");
 
 	printf("-- failures: %d --\n", failures);
 	return failures ? 1 : 0;

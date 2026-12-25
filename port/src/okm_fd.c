@@ -209,6 +209,7 @@ static kal_uintptr g_std_stream[3];
 
 kal_uintptr okm_std_stream(int fd)
 {
+	OKM_USES(descriptors);
 	if (fd < 0 || fd > 2) return 0;
 	return g_std_stream[fd];
 }
@@ -328,6 +329,7 @@ static void desc_release(int d)
 
 int okm_fd_alloc(int from)
 {
+	OKM_USES(descriptors);
 	if (from < 0) from = 0;
 	for (int i = from; i < OKM_MAX_FD; i++)
 		if (g_fd[i].desc == OKM_FD_FREE) return i;
@@ -347,6 +349,7 @@ void okm_fd_release(int fd)
 
 struct okm_desc* okm_desc_of(int fd)
 {
+	OKM_USES(descriptors);
 	if (fd < 0 || fd >= OKM_MAX_FD) return 0;
 	/* Read without the lock, as it always was: a descriptor another context
 	 * is closing at this moment is one POSIX leaves the program to have
@@ -420,10 +423,41 @@ struct kal_dir okm_cwd_dir;
  * implementation has 32 directories, `opendir' then failed. */
 static int g_cwd_owned;
 static char    g_cwd[OKM_MAX_PATH] = "/";
+/* IN ANOTHER'S PROCESS (openkal 0.27.5, clause 10.2) the directory is that
+ * program's (0.32.0), which may go elsewhere at any time: the handle of the first
+ * supplied directory stays at it, and its name is asked for when one is needed. It
+ * was taken once, and a program that changed its directory after it had opened an
+ * image had the image's relative names somewhere else than its own. A `chdir' of
+ * this library's own ends that: the program does not follow it, nor it the program. */
+static int g_cwd_follows;
 
-const char* okm_cwd_path(void) { return g_cwd; }
+const char* okm_cwd_path(char* now)
+{
+	OKM_USES(descriptors);
+	if (!g_cwd_follows) return g_cwd;
+	struct kal_dir d;
+	kal_uintptr n = 0;
+	if (okm_fs_preopen(0, &d, now, OKM_MAX_PATH - 1, &n) != kal_ok || n >= OKM_MAX_PATH) return 0;
+	now[n] = 0;
+	/* One that was removed is there to be used and has no name; the root is named
+	 * apart from the supplied directory that is the root. */
+	if (n == 1 && now[0] == '.') return 0;
+	if (n == 2 && now[0] == '/' && now[1] == '.') now[1] = 0;
+	return now;
+}
 
-int okm_preopen_count(void) { return g_npre; }
+long okm_cwd_report(char* out, size_t cap)
+{
+	char now[OKM_MAX_PATH];
+	const char* const at = okm_cwd_path(now);
+	if (!at) return -ENOENT;
+	const size_t n = __builtin_strlen(at) + 1;
+	if (cap < n) return -ERANGE;
+	__builtin_memcpy(out, at, n);
+	return (long)n;
+}
+
+int okm_preopen_count(void) { OKM_USES(descriptors); return g_npre; }
 
 int okm_preopen(int i, struct kal_dir* dir, const char** name, size_t* len)
 {
@@ -480,18 +514,12 @@ static size_t copy_str(char* dst, const char* src, size_t n, size_t cap)
 	return n;
 }
 
-void okm_table_init(void)
-{
-	okm_table_init_memory();
-	okm_table_init_streams();
-}
-
-void okm_table_init_memory(void)
+static void table_begins(void)
 {
 	for (int i = 0; i < OKM_MAX_FD; i++) { g_fd[i].desc = -1; g_fd[i].cloexec = 0; }
 }
 
-void okm_table_init_streams(void)
+static void streams_and_directories(void)
 {
 	/* A description's fields are set when it is bound (okm_fd_bind) and reset
 	 * when it is released; one never bound is read by nothing but its count.
@@ -536,6 +564,29 @@ void okm_table_init_streams(void)
 		okm_cwd_dir = g_pre[0].dir;
 		copy_str(g_cwd, g_pre[0].name, g_pre[0].len, sizeof g_cwd);
 	}
+	/* The one that follows another's program is under no name kept here. */
+	if (g_npre > 0 && __okm_lent()) {
+		g_cwd_follows = 1;
+		g_npre--;
+		for (int i = 0; i < g_npre; i++) g_pre[i] = g_pre[i + 1];
+	}
+}
+
+/* THE TABLE'S MEMORY, AND WHAT THE ENVIRONMENT SUPPLIES --- the three streams and the
+ * directories, which a snapshot's initialisers do not ask for (okm_start.c). The banner
+ * asks for a named value, and precedes `main', because the question it answers --- which
+ * version is this --- is asked by a reader of the program's output, who cannot be sure
+ * the variable took effect if the only evidence is a report that may never be produced.
+ * Where the image is closed, what it opened and did not close is let go. */
+void __okm_descriptors(enum okm_event what)
+{
+	if (what == OKM_STARTS || what == OKM_SEALED) table_begins();
+	if (what == OKM_STARTS || what == OKM_RESUMED) {
+		streams_and_directories();
+		okm_trace_banner();
+	}
+	if (what == OKM_LEAVES)
+		for (int fd = 0; fd < OKM_MAX_FD; fd++) okm_fd_release(fd);
 }
 
 /* --- resolving a name ----------------------------------------------------- */
@@ -689,18 +740,76 @@ static int best_preopen(const char* abs, size_t* len)
 static int on_current_volume(char* abs, size_t cap)
 {
 	size_t len;
-	if (abs[0] != '/' || root_length(g_cwd) != 3 || g_cwd[1] != ':') return 0;
+	char now[OKM_MAX_PATH];
+	const char* const at = okm_cwd_path(now);
+	if (abs[0] != '/' || root_length(at) != 3 || at[1] != ':') return 0;
 	if (best_preopen(abs, &len) >= 0) return 0;
 	const size_t n = __builtin_strlen(abs);
 	if (n + 3 > cap) return -ENAMETOOLONG;
 	__builtin_memmove(abs + 2, abs, n + 1);
-	abs[0] = g_cwd[0];
+	abs[0] = at[0];
 	abs[1] = ':';
 	return 0;
 }
 
+/* Whether a name leaves the directory it begins in. (`normalise' takes the root for
+ * what is above the first component, as it is for a whole name; for a directory whose
+ * own name was not known, `../x' was `x' beneath it until 0.32.0.) */
+static int ascends(const char* path)
+{
+	int depth = 0;
+	for (const char* p = path; *p; ) {
+		while (*p == '/') p++;
+		const char* const s = p;
+		while (*p && *p != '/') p++;
+		const size_t n = (size_t)(p - s);
+		if (n == 0 || (n == 1 && s[0] == '.')) continue;
+		if (n == 2 && s[0] == '.' && s[1] == '.') { if (depth-- == 0) return 1; }
+		else depth++;
+	}
+	return 0;
+}
+
+/* A name beneath a directory whose own name is not used: the remainder as it
+ * stands, which is correct for every name that does not ascend and is refused for
+ * one that does. */
+static int beneath(struct kal_dir base, const char* path, struct okm_at* at)
+{
+	char norm[OKM_MAX_PATH];
+	if (ascends(path)) return -EACCES;
+	const int r = normalise(path, norm, sizeof norm);
+	if (r) return r;
+	at->base = base;
+	at->len = copy_str(at->rel, norm, __builtin_strlen(norm), sizeof at->rel);
+	if (!at->rel[0]) at->len = copy_str(at->rel, ".", 1, sizeof at->rel);
+	return 0;
+}
+
+/* The absolute form of a name relative to the directory the program works in. */
+static __attribute__((__noinline__)) int join_to_cwd(const char* path, char* out, size_t cap)
+{
+	char now[OKM_MAX_PATH];
+	const char* const at = okm_cwd_path(now);
+	return at ? join(at, path, out, cap) : -ENOENT;
+}
+
+/* An absolute name that is beneath no supplied directory but beneath the one the
+ * program works in, in another's process: a share, where the supplied ones are
+ * volumes. */
+static __attribute__((__noinline__)) int beneath_followed(const char* abs, struct okm_at* at)
+{
+	char now[OKM_MAX_PATH];
+	const char* const name = g_cwd_follows ? okm_cwd_path(now) : 0;
+	const size_t len = name ? __builtin_strlen(name) : 0;
+	if (!is_prefix_at_boundary(name, len, abs)) return -ENOENT;
+	const char* rest = abs + len;
+	while (*rest == '/') rest++;
+	return beneath(okm_cwd_dir, rest, at);
+}
+
 int okm_resolve(int dirfd, const char* path, struct okm_at* at, int empty_ok)
 {
+	OKM_USES(descriptors);
 	if (!path) return -EFAULT;
 	if (!*path && !empty_ok) return -ENOENT;
 
@@ -717,7 +826,13 @@ int okm_resolve(int dirfd, const char* path, struct okm_at* at, int empty_ok)
 		if (r) return r;
 		have_abs = 1;
 	} else if (dirfd == AT_FDCWD) {
-		const int r = join(g_cwd, path, buf, sizeof buf);
+		/* Beneath the directory itself where it is another's, which needs no name
+		 * for it; by its name for a name that ascends. */
+		if (g_cwd_follows) {
+			const int r = beneath(okm_cwd_dir, path, at);
+			if (r != -EACCES) return r;
+		}
+		const int r = g_cwd_follows ? join_to_cwd(path, buf, sizeof buf) : join(g_cwd, path, buf, sizeof buf);
 		if (r) return r;
 		have_abs = 1;
 	} else {
@@ -728,21 +843,8 @@ int okm_resolve(int dirfd, const char* path, struct okm_at* at, int empty_ok)
 			if (r) return r;
 			have_abs = 1;
 		} else {
-			/* A directory whose own name is not known: the remainder is used
-			 * as it stands, which is correct for every name that does not
-			 * ascend and is refused for one that does. */
-			char norm[OKM_MAX_PATH];
-			const int r = normalise(path, norm, sizeof norm);
-			if (r) return r;
-			for (const char* p = norm; *p; ) {
-				if (p[0] == '.' && p[1] == '.' && (p[2] == '/' || p[2] == 0)) return -EACCES;
-				while (*p && *p != '/') p++;
-				while (*p == '/') p++;
-			}
-			at->base = d->dir;
-			at->len = copy_str(at->rel, norm, __builtin_strlen(norm), sizeof at->rel);
-			if (!at->rel[0]) at->len = copy_str(at->rel, ".", 1, sizeof at->rel);
-			return 0;
+			/* A directory whose own name is not known. */
+			return beneath(d->dir, path, at);
 		}
 	}
 
@@ -761,7 +863,7 @@ int okm_resolve(int dirfd, const char* path, struct okm_at* at, int empty_ok)
 		abs_len = __builtin_strlen(onvol);
 		best = best_preopen(abs, &best_len);
 	}
-	if (best < 0) return -ENOENT;
+	if (best < 0) return beneath_followed(abs, at);
 
 	const char* rest = abs + best_len;
 	while (*rest == '/' || (*rest == '\\' && best_len >= 2 && g_pre[best].name[1] == ':')) rest++;
@@ -804,9 +906,14 @@ int okm_chdir(int dirfd, const char* path)
 		const int e = okm_fs_open_dir(at.base, at.rel, __builtin_strlen(at.rel), &target);
 		if (e != kal_ok) return -okm_errno(e);
 		owned = 1;
-		if (root_length(path)) { if (join("", path, abs, sizeof abs)) return -ENAMETOOLONG; }
-		else                   { if (join(g_cwd, path, abs, sizeof abs)) return -ENAMETOOLONG; }
-		if (on_current_volume(abs, sizeof abs)) return -ENAMETOOLONG;
+		if (root_length(path)) {
+			if (join("", path, abs, sizeof abs)) { okm_fs_close_dir(target); return -ENAMETOOLONG; }
+		}
+		else {
+			const int j = join_to_cwd(path, abs, sizeof abs);
+			if (j) { okm_fs_close_dir(target); return j; }
+		}
+		if (on_current_volume(abs, sizeof abs)) { okm_fs_close_dir(target); return -ENAMETOOLONG; }
 	} else {
 		struct okm_desc* d = okm_desc_of(dirfd);
 		if (!d || d->kind != OKM_DIR) return -ENOTDIR;
@@ -825,6 +932,7 @@ int okm_chdir(int dirfd, const char* path)
 	}
 
 	if (g_cwd_owned && okm_cwd_dir.h != target.h) okm_fs_close_dir(okm_cwd_dir);
+	g_cwd_follows = 0;
 	g_cwd_owned = owned;
 	okm_cwd_dir = target;
 	copy_str(g_cwd, abs, __builtin_strlen(abs), sizeof g_cwd);
@@ -836,7 +944,7 @@ int okm_absolute(int dirfd, const char* path, char* out, size_t cap)
 {
 	if (!path) return -EFAULT;
 	if (root_length(path)) return join("", path, out, cap);
-	if (dirfd == AT_FDCWD) return join(g_cwd, path, out, cap);
+	if (dirfd == AT_FDCWD) return join_to_cwd(path, out, cap);
 	struct okm_desc* d = okm_desc_of(dirfd);
 	if (!d || d->kind != OKM_DIR) return -ENOTDIR;
 	if (!dir_name(d)) return -ENOENT;

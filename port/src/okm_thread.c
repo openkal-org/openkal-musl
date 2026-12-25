@@ -41,11 +41,6 @@
 #include "pthread_impl.h"
 #include "syscall.h"
 
-void      __okm_set_tp(uintptr_t value);
-void*     __okm_get_self(void);
-void      __okm_set_self(void* value);
-void      __okm_release_context(void);
-
 struct okm_thread {
 	int  (*fn)(void*);
 	void*  arg;
@@ -53,6 +48,7 @@ struct okm_thread {
 	volatile int* ctid;
 	int    tid;
 	struct kal_task task;
+	void*  image;                 /* whose code the thread runs, held until it has ended */
 	jmp_buf back;                 /* where SYS_exit returns to */
 	volatile int finished;
 	struct okm_thread* next;
@@ -87,7 +83,15 @@ static struct okm_thread* okm_done;
  * and end below 2^30, where musl's locks keep their flags. They begin again
  * there: half a thousand million contexts later nothing of the first is left. */
 enum { TID_FIRST = 1 << 29, TID_END = 1 << 30 };
-static int g_tid = TID_FIRST;
+static volatile int g_tid = TID_FIRST;
+
+int __okm_new_tid(void)
+{
+	int now = __atomic_load_n(&g_tid, __ATOMIC_RELAXED);
+	while (!__atomic_compare_exchange_n(&g_tid, &now, now + 1 == TID_END ? TID_FIRST : now + 1, 1,
+	                                    __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
+	return now;
+}
 
 static void reap(void)
 {
@@ -104,6 +108,20 @@ static void reap(void)
 		p = &okm_done;
 	}
 	okm_unlock();
+}
+
+/* WHERE THE IMAGE THIS LIBRARY IS IN IS CLOSED (0.32.0), every context it started has
+ * returned from it, for each held it, and this is none of them (openkal-image,
+ * docs/images.md). They are waited for here, so that a plugin that starts threads
+ * leaves nothing of them. */
+void __okm_threads_leave(void)
+{
+	while (okm_done) {
+		struct okm_thread* const t = okm_done;
+		okm_done = t->next;
+		okm_task_join(t->task);
+		okm_kal_free(t, sizeof *t, _Alignof(struct okm_thread));
+	}
 }
 
 static void entry(void* p)
@@ -126,11 +144,16 @@ static void entry(void* p)
 		kal_uintptr woken = 0;
 		okm_task_wake((const kal_u32*)t->ctid, 1, &woken);
 	}
+	/* The record is another context's to release from here (`reap'). */
+	void* const image = t->image;
 	__atomic_store_n(&t->finished, 1, __ATOMIC_RELEASE);
 
 	/* The identity this context was known by may now be given to another, so
 	 * what was recorded against it is withdrawn before it can be. */
 	__okm_release_context();
+	/* The image may end here, and what it does then is done on this context
+	 * without a record: it is given one, and that ends as well. */
+	if (image) { __okm_let_go(image); __okm_adopted_end(); }
 }
 
 int __clone(int (*fn)(void*), void* stack, int flags, void* arg, ...)
@@ -154,10 +177,7 @@ int __clone(int (*fn)(void*), void* stack, int flags, void* arg, ...)
 	 * CLONE_PARENT_SETTID, before the system call returns, because the creating
 	 * context uses it immediately; the same ordering is obtained by choosing it
 	 * here rather than letting the created context report it. */
-	okm_lock();
-	t->tid = g_tid;
-	if (++g_tid == TID_END) g_tid = TID_FIRST;
-	okm_unlock();
+	t->tid = __okm_new_tid();
 	if (ptid) *ptid = t->tid;
 
 	/* THE SIZE THE PROGRAM ASKED FOR, WHICH IS HONOURED NOW (openkal 0.16).
@@ -172,6 +192,7 @@ int __clone(int (*fn)(void*), void* stack, int flags, void* arg, ...)
 #else
 	const struct pthread* p = tls;
 #endif
+	t->image = p ? p->okm_image : 0;
 	if (okm_task_start_sized(entry, t, p ? p->stack_size : 0, &t->task) != kal_ok) {
 		okm_kal_free(t, sizeof *t, _Alignof(struct okm_thread));
 		return -EAGAIN;
@@ -187,6 +208,12 @@ int __clone(int (*fn)(void*), void* stack, int flags, void* arg, ...)
 syscall_arg_t __okm_task_exit(int code)
 {
 	struct okm_thread* self = (struct okm_thread*)__okm_get_self();
+	if (self == OKM_ADOPTED) {
+		/* It has run its handlers (`pthread_exit'), and there is no operation
+		 * that ends a context from within: only who started this one can. */
+		static const char m[] = "openkal-musl: pthread_exit on a thread this library did not start\n";
+		kal_abort(m, sizeof m - 1);
+	}
 	if (self) longjmp(self->back, 1);
 	/* The first context. Ending it ends the program, which is what the caller
 	 * asked for and what Linux would have done. */
@@ -384,5 +411,5 @@ syscall_arg_t __syscall_cp_asm(volatile void* cancel, syscall_arg_t nr,
 int __okm_current_tid(void)
 {
 	const struct okm_thread* t = __okm_get_self();
-	return t ? t->tid : 0;
+	return t == OKM_ADOPTED ? __pthread_self()->tid : t ? t->tid : 0;
 }
