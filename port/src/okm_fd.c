@@ -736,7 +736,11 @@ static int best_preopen(const char* abs, size_t* len)
  * `/work' is `C:/work' while the current directory is on `C:'. Measured under
  * DOS: `opendir("/okd")' and `chdir("/")' reached no directory, where `C:/okd'
  * and `C:\' did. The name is rewritten in place, so the current directory a
- * `chdir' records carries its volume and the names relative to it resolve. */
+ * `chdir' records carries its volume and the names relative to it resolve.
+ *
+ * `/C:/work' is `C:/work' there (0.32.0): a program that takes a name apart at its
+ * separators and joins the parts again writes one before each. SQLite did so with
+ * the current directory, and opened no file by a relative name. */
 static int on_current_volume(char* abs, size_t cap)
 {
 	size_t len;
@@ -744,7 +748,12 @@ static int on_current_volume(char* abs, size_t cap)
 	const char* const at = okm_cwd_path(now);
 	if (abs[0] != '/' || root_length(at) != 3 || at[1] != ':') return 0;
 	if (best_preopen(abs, &len) >= 0) return 0;
-	const size_t n = __builtin_strlen(abs);
+	size_t n = __builtin_strlen(abs);
+	if (n >= 3 && abs[2] == ':' && (abs[3] == '/' || !abs[3]) && ((abs[1] >= 'A' && abs[1] <= 'Z') || (abs[1] >= 'a' && abs[1] <= 'z'))) {
+		__builtin_memmove(abs, abs + 1, n--);
+		if (n == 2) { abs[2] = '/'; abs[3] = 0; }
+		return 0;
+	}
 	if (n + 3 > cap) return -ENAMETOOLONG;
 	__builtin_memmove(abs + 2, abs, n + 1);
 	abs[0] = at[0];

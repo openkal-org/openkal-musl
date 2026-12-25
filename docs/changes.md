@@ -22,6 +22,8 @@ Newest first, as the README kept them before it was shortened; the README states
 - **The allocation functions of a program serve its whole process.** `free`, `calloc`, `realloc`, `aligned_alloc`,
   `malloc_usable_size`, `memalign`, `posix_memalign`, `reallocarray` and `valloc` are weak on ELF as `malloc` was, so a program
   that defines its own links; and it exports them, so the images it uses call them too.
+- Beneath a volume `/C:/work` is `C:/work`. SQLite joins the parts of the current directory's name with a separator before
+  each, and on Windows opened no database by a relative name.
 - The feature `exported` compiles this library as one that several images share
   ([libokrt](https://github.com/openkal-org/libokrt)).
 - What an image gave `at_quick_exit` and `pthread_atfork` is forgotten as it is closed.
