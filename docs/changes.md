@@ -24,6 +24,14 @@ Newest first, as the README kept them before it was shortened; the README states
   that defines its own links; and it exports them, so the images it uses call them too.
 - Beneath a volume `/C:/work` is `C:/work`. SQLite joins the parts of the current directory's name with a separator before
   each, and on Windows opened no database by a relative name.
+- **A socket has its port from `bind`.** `getsockname` between `bind` and `listen` answered port zero, and a port that is
+  taken was an error of `listen`. The listener was made there; it is made by `bind` where a port is named, and by the first
+  that asks where one is chosen (#10).
+- An error of an endpoint has its name: `EADDRINUSE`, `ECONNREFUSED`, `EADDRNOTAVAIL`, `EAFNOSUPPORT`. They were `EIO` on
+  Linux and macOS and those of a file on Windows. The implementations tell them apart from openkal-linux 0.28.9,
+  openkal-macos 0.25.5 and openkal-windows 0.24.8.
+- A client that is bound connects from the address it stated or is refused, where it was connected from any other and not
+  told. A datagram socket of IPv6 that was not bound sends; it was one of IPv4.
 - `fcntl(F_GETLK)` says whether a lock would be granted, and by which kind of lock it would not (`KAL_LOCK_ASK`); it was
   refused. SQLite asks before it restores a data base left in the middle of a change and before it opens a write-ahead
   log, and could do neither on any system.

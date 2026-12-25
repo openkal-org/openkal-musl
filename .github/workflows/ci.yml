@@ -1444,6 +1444,7 @@ jobs:
             ( cd examples/image-in-a-program/library && mcpp build --release --target "$arch-openkal" )
             ( cd examples/malloc-threads && mcpp build --release --target "$arch-openkal" )
             ( cd examples/strings && mcpp build --target "$arch-openkal" )
+            ( cd examples/net && mcpp build --target "$arch-openkal" )
             ( cd examples/image-names && mcpp build --target "$arch-openkal" )
             ( cd examples/routing-scratch && mcpp build --release --target "$arch-openkal" )
             ( cd examples/vectors && mcpp build --target "$arch-openkal" )
@@ -1454,6 +1455,7 @@ jobs:
             cp examples/image-in-a-program/library/target/"$arch"-openkal/*/bin/libwords.okso "out/$arch/"
             cp examples/malloc-threads/target/"$arch"-openkal/*/bin/malloc-threads.oke "out/$arch/"
             cp examples/strings/target/"$arch"-openkal/*/bin/strings.oke "out/$arch/"
+            cp examples/net/target/"$arch"-openkal/*/bin/net.oke "out/$arch/"
             cp examples/image-names/target/"$arch"-openkal/*/bin/image-names.oke "out/$arch/"
             cp examples/routing-scratch/target/"$arch"-openkal/*/bin/routing-scratch.oke "out/$arch/"
             cp examples/vectors/target/"$arch"-openkal/*/bin/vectors.oke "out/$arch/"
@@ -1547,6 +1549,10 @@ jobs:
           grep -q -- '-- failures: 0 --' malloc-threads.log || { echo "::error::malloc-threads"; exit 1; }
           "$OKRUN" "out/$a/strings.oke" | tr -d '\r' | tee strings.log
           grep -q -- '-- failures: 0 --' strings.log || { echo "::error::strings"; exit 1; }
+          # A PORT IS HELD FROM `bind' AND A REFUSAL HAS ITS NAME (0.32.0, openkal-musl#10), on every
+          # system: what a system says of an endpoint reaches the program through its implementation.
+          "$OKRUN" "out/$a/net.oke" | tr -d '\r' | tee net.log
+          grep -q -- '-- failures: 0 --' net.log || { echo "::error::net"; exit 1; }
           # A NAME BENEATH A VOLUME as its environment spells it (0.27.0): on
           # Windows, the volume's letter in the other case and either separator.
           "$OKRUN" "out/$a/image-names.oke" | tr -d '\r' | tee names.log

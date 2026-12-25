@@ -330,6 +330,7 @@ lesser of the two, and the row returns when the schema carries `targets`.
 | **`fork(); setpgid(0, 0); exec …`** | the copy forms a unit and the original **cannot name it**, so `kill(-n)` from the original reports `ESRCH`. Use `posix_spawn` with `POSIX_SPAWN_SETPGROUP`, which is the row above | this is a property of the interface and not a shortfall of this port. A unit is named by a handle, openkal handles are built from an index into the holder's own table (clause 6.7), and nothing conveys one across a spawn (clause 11 entry 9) — so the unit the copy forms is the copy's, and the original never learns of it. **0.12.0 reached for the nearest unit it could name, which was its own**, and every negative identifier that matched no child therefore named the caller's group: an enquiry about a unit that did not exist was answered *yes*, and a signal aimed at one **ended the caller together with everything it led**. 0.13.0 answers `ESRCH` and `examples/subprocess` checks it. openkal 0.12 records the whole of it in clause 11 entry 9, so the next implementation meets it in the specification. |
 | ~~how many processors there are~~ | **answered since 0.11.0.** `sched_getaffinity`, and therefore `std::thread::hardware_concurrency()` and `sysconf(_SC_NPROCESSORS_ONLN)`, report the real count | it used to be **silent**: a program sizing a pool of workers got one worker and no error. openkal 0.10 added `kal_task_parallelism`. Zero from that enquiry means *cannot say* and is reported here as a refusal rather than as a bitmap of one processor, because musl would read the latter as a fact this port had invented. |
 | named pipes, a bidirectional pair | `mkfifo` and `socketpair` report `ENOSYS`. **`statvfs` (`std::filesystem::space`) is answered since 0.11.0; `link` and `linkat` since 0.29.0** | openkal has no operation for either. `kal_process_channel` is a pipe in one direction, so a bidirectional pair is not one of them. Volume capacity was in this row until openkal 0.10 added `kal_fs_capacity`, and hard links until openkal 0.25 added `kal_fs_hard_link`. |
+| a port held by a socket that does not listen | since 0.32.0 `bind` takes a port that is named and refuses one that is taken (`EADDRINUSE`), and `getsockname` answers with the port of a socket bound to port zero before it listens. Two things are left: a connection made between `bind` and `listen` waits to be accepted, where a kernel refuses it; and a socket that holds a port, named or told, does not connect from it (`EADDRNOTAVAIL`). One bound to an address and port zero connects, and is refused the same way where the connection would be from another address | openkal has no object that holds a port and does not listen, so the port is held by the listener; and it opens a connection from where the environment chooses. |
 | an alternate signal stack | `sigaltstack` reports `ENOSYS` since 0.10.0 | it used to report success and install nothing, and the enquiry that would have caught it answered 0 with a zeroed record. There are no signals here, so there is nothing for such a stack to be. |
 | one C runtime and one C++ runtime per image | a static library compiled against the platform's own C runtime, or an object that runtime owns crossing the boundary — a `FILE*`, memory one side allocates and the other frees, `errno` — is not supported. Only handles and values may cross into a platform's own system interfaces | this package supplies the whole of a program's C library; a second one linked in beside it duplicates every piece of global state each keeps (the allocator's own arena, `errno`, locale) and the two do not agree about any of it. A vendor SDK distributed only as a static library built against another C runtime is `n/a` on this target — a design consequence and not a defect. openkal's own README states the same rule for every implementation built above it; the ecosystem design record (`.agents/docs/2026-09-17-openkal-ecosystem-cross-repo-design.md`, R1) states why it binds a package and not the specification. |
 | a context a platform library creates | code reached from it has no C library state — no `errno`, no locale, no `pthread_self` — and must not rely on any, because none of it exists until `kal_task_start` builds it, and such a context was not built by it | musl's per-context state lives in thread-local storage this port's own thread start fills in. A callback from a platform's own thread pool, from COM, or from a framework's own callback thread (Windows, macOS's GCD) arrives on a context this library never started. A package reached this way confines such a callback to work that does not touch this library, or hands the work to a context of its own before it does (R2 of the design record above). |
@@ -493,7 +494,7 @@ bridge a difference in shape:
 | | lines |
 | --- | --- |
 | the system-call correspondence (`okm_syscall.c`) | 1703 |
-| sockets and datagrams (`okm_net.c`) | 788 |
+| sockets and datagrams (`okm_net.c`) | 870 |
 | descriptors and name resolution (`okm_fd.c`) | 512 |
 | `setjmp` and its relatives (`okm_setjmp.S`) | 316 |
 | how a second name is made (`port/include/features.h`) | 288 |
@@ -585,9 +586,10 @@ rather than by a return value: a truncation that did not happen leaves a longer
 file, an exclusion that did not happen succeeds, and an append that did not
 happen overwrites.
 
-`examples/net` makes 35 over a listener, a connection and a pair of datagram
-endpoints, all on the loopback address, and asks nothing of the network beyond
-the machine it runs on.
+`examples/net` makes 62 over a listener, a connection, a pair of datagram
+endpoints, the port of each and the refusals of an endpoint, all on the loopback
+address, and asks nothing of the network beyond the machine it runs on. As an ok
+image it runs on Windows too.
 
 `examples/subprocess` starts another program three ways — `fork`, `system`,
 `popen`.
@@ -657,7 +659,7 @@ file.
 | | |
 | --- | --- |
 | `examples/posix` | 32 observations, each written so that it can fail |
-| `examples/net` | 35 over sockets, datagrams and readiness, on the loopback address |
+| `examples/net` | 62 over sockets, ports, datagrams and readiness, on the loopback address |
 | `examples/subprocess` | 22 observations: another program started five ways, where its output went in each of them, how an abnormal end is reported, and three refusals checked as refusals |
 | `examples/identifiers` | three names a program above this library may use, asserted by compiling |
 | `examples/process-identity` | 13 observations: `getpid` is the environment's identifier, another program finds a running one by it (`kill(pid, 0)`, `getsid`) and an ended one gone, and the scheduling policies and nice values reach a context's claim on the processors (0.24.0) |
