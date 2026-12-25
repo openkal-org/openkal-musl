@@ -25,7 +25,7 @@ whose version group states them as the `c-abi` and C++ layers.
 
 | | |
 |---|---|
-| Release | 0.31.5, for the openkal 0.27 family |
+| Release | 0.31.6, for the openkal 0.27 family |
 | Beneath it | openkal ^0.27, and the implementation it needs, which it names itself: Linux ^0.28, macOS ^0.25, Windows ^0.24, FreeBSD ^0.3, UEFI ^0.14, DOS ^0.4, OpenSBI ^0.11, openkal-ld ^0.9 for an image |
 | Presents | POSIX on every target, Windows included (`__unix__`, no `_WIN32`; LP64; 32-bit `wchar_t`), stated in the manifest's `[c-abi]` |
 | Allocator | mimalloc (`malloc-mimalloc`), or musl's own (`malloc-mallocng`) |
