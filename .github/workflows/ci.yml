@@ -1415,8 +1415,9 @@ jobs:
             # is then looked up in an index a new machine does not have. What the branches of this name
             # hold and the index does not list yet is listed on this machine (openkal's tools/unreleased.py).
             mcpp index update
-            if [ "$GITHUB_EVENT_NAME" = pull_request ] && curl -fsSL -o "$RUNNER_TEMP/unreleased.py" \
-                 "https://raw.githubusercontent.com/openkal-org/openkal/$MUSL_WORKTREE_REF/tools/unreleased.py"; then
+            if [ "$GITHUB_EVENT_NAME" = pull_request ] && git ls-remote --exit-code --heads https://github.com/openkal-org/openkal.git "$MUSL_WORKTREE_REF" > /dev/null; then
+              curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/unreleased.py" \
+                   "https://raw.githubusercontent.com/openkal-org/openkal/$MUSL_WORKTREE_REF/tools/unreleased.py"
               python3 "$RUNNER_TEMP/unreleased.py" "$MUSL_WORKTREE_REF"
             fi
             exit 0
@@ -1518,8 +1519,9 @@ jobs:
           # names and the index does not list yet is listed on this machine, as
           # its release will be (openkal's tools/unreleased.py).
           branch="$MUSL_WORKTREE_REF"
-          if [ "$GITHUB_EVENT_NAME" = pull_request ] && curl -fsSL -o "$RUNNER_TEMP/unreleased.py" \
-               "https://raw.githubusercontent.com/openkal-org/openkal/$branch/tools/unreleased.py"; then
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && git ls-remote --exit-code --heads https://github.com/openkal-org/openkal.git "$branch" > /dev/null; then
+            curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/unreleased.py" \
+                 "https://raw.githubusercontent.com/openkal-org/openkal/$branch/tools/unreleased.py"
             python=python3; [ "$RUNNER_OS" = Windows ] && python=python
             "$python" "$RUNNER_TEMP/unreleased.py" "$branch"
           fi
