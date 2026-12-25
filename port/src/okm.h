@@ -325,6 +325,11 @@ int okm_null_name(int dirfd, const char* path);
  * every operation relative to a directory the program holds, so the notion of
  * a current one is the program's and is kept here. */
 extern struct kal_dir okm_cwd_dir;
+
+/* Whether the implementation knows KAL_LOCK_ASK (openkal 0.27.5). One that does not
+ * takes the lock it is asked about, and what a file's volume offers is a question
+ * about a directory: any this program has answers whether the implementation does. */
+int okm_locks_are_asked(void);
 /* Its name, or null where it has none. `now' is OKM_MAX_PATH bytes, in which the
  * name is given where it is another program's (okm_fd.c). */
 const char* okm_cwd_path(char* now);

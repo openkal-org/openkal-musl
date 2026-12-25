@@ -24,6 +24,9 @@ Newest first, as the README kept them before it was shortened; the README states
   that defines its own links; and it exports them, so the images it uses call them too.
 - Beneath a volume `/C:/work` is `C:/work`. SQLite joins the parts of the current directory's name with a separator before
   each, and on Windows opened no database by a relative name.
+- `fcntl(F_GETLK)` says whether a lock would be granted, and by which kind of lock it would not (`KAL_LOCK_ASK`); it was
+  refused. SQLite asks before it restores a data base left in the middle of a change and before it opens a write-ahead
+  log, and could do neither on any system.
 - The feature `exported` compiles this library as one that several images share
   ([libokrt](https://github.com/openkal-org/libokrt)).
 - What an image gave `at_quick_exit` and `pthread_atfork` is forgotten as it is closed.

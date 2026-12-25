@@ -458,6 +458,12 @@ long okm_cwd_report(char* out, size_t cap)
 }
 
 int okm_preopen_count(void) { OKM_USES(descriptors); return g_npre; }
+int okm_locks_are_asked(void)
+{
+	if (okm_fs_props(okm_cwd_dir) & KAL_FS_PROP_LOCK_ASK) return 1;
+	for (int i = 0; i < g_npre; i++) if (okm_fs_props(g_pre[i].dir) & KAL_FS_PROP_LOCK_ASK) return 1;
+	return 0;
+}
 
 int okm_preopen(int i, struct kal_dir* dir, const char** name, size_t* len)
 {
