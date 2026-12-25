@@ -29,7 +29,7 @@ Newest first, as the README kept them before it was shortened; the README states
   that asks where one is chosen (#10).
 - An error of an endpoint has its name: `EADDRINUSE`, `ECONNREFUSED`, `EADDRNOTAVAIL`, `EAFNOSUPPORT`. They were `EIO` on
   Linux and macOS and those of a file on Windows. The implementations tell them apart from openkal-linux 0.28.9,
-  openkal-macos 0.25.5 and openkal-windows 0.24.8.
+  openkal-macos 0.25.7 and openkal-windows 0.24.8.
 - A client that is bound connects from the address it stated or is refused, where it was connected from any other and not
   told. A datagram socket of IPv6 that was not bound sends; it was one of IPv4.
 - `fcntl(F_GETLK)` says whether a lock would be granted, and by which kind of lock it would not (`KAL_LOCK_ASK`); it was
