@@ -57,6 +57,7 @@ extern __typeof(kal_space_start) kal_space_start __attribute__((__weak__));
 
 int  __okm_child_record(struct kal_process h);   /* okm_syscall.c */
 void __okm_forget_children(void);               /* okm_syscall.c */
+void __okm_threads_forget(void);                /* okm_thread.c */
 int  __okm_child_reserve(int* pid_out);         /* okm_syscall.c --- lock held */
 int  __okm_child_commit(int slot, struct kal_process h);
 void __okm_child_release(int slot);
@@ -170,6 +171,7 @@ syscall_arg_t __okm_fork(void)
 		 * and POSIX is explicit that a duplicate has no children. okm_syscall.c
 		 * records what keeping them would cost. */
 		__okm_forget_children();
+		__okm_threads_forget();
 		/* AND THE COPY NAMES ITSELF. Read from this file's own global, which
 		 * the copy carries because it was written before the copy was taken;
 		 * `__okm_forget_children' above cleared the TABLE and not this. */

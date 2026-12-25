@@ -116,8 +116,8 @@ static void leave_robust(pthread_t self)
 
 #if !OKM_IMAGE
 /* A program is one image, and its code stays. */
-void* __okm_hold_code(void* code) { (void)code; return 0; }
-void  __okm_let_go(void* image) { (void)image; }
+void* okm_image_hold(const void* address) { (void)address; return 0; }
+void  okm_image_let_go(void* held) { (void)held; }
 #endif
 
 /* The end of a context that was given its descriptor here, on that context; of one

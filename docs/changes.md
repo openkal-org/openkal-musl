@@ -28,6 +28,12 @@ Newest first, as the README kept them before it was shortened; the README states
 - A relative name that ascends out of a directory whose own name is not known is refused (`EACCES`). It was taken for a name
   beneath that directory.
 - Emulated thread-local variables take no `pthread` key: an image had room for 128 of them.
+- **`pthread_create` waits for no thread.** openkal requires that a context be waited for once, and those that had ended were
+  waited for as the next was created, with the list of threads locked. On Windows a program that ended a thread of its own at
+  that moment stood still, for the system tells of a thread's end under a lock that the wait needs. A thread that ends now
+  waits for the one that ended before it.
+- `<okm_image.h>`: `okm_image_hold` and `okm_image_let_go`, for a run-time above this library that keeps something of an image
+  which may be closed.
 
 ## What 0.31.5 changes
 

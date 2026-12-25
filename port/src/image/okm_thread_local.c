@@ -183,7 +183,7 @@ int __cxa_thread_atexit_impl(void (*end)(void *), void *of, void *image)
 	if (!o) return -1;
 	OKM_USES(objects);
 	const pthread_t self = __pthread_self();
-	*o = (struct object){ self->okm_objects, end, of, __okm_hold_code(image) };
+	*o = (struct object){ self->okm_objects, end, of, okm_image_hold(image) };
 	self->okm_objects = o;
 	return 0;
 }
@@ -195,7 +195,7 @@ static void objects_end(pthread_t self)
 		self->okm_objects = o->before;
 		__libc_free(o);
 		now.end(now.of);
-		__okm_let_go(now.image);
+		okm_image_let_go(now.image);
 	}
 }
 

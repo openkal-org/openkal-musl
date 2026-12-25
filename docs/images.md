@@ -46,7 +46,11 @@ What `atexit` and `__cxa_atexit` register is kept with the image it was register
 program goes on runs its own then (`__cxa_finalize`), and the program's end finds nothing that names code that is gone.
 
 An image stays while something of it is in use. This library holds an image for a thread whose function lies in it, until
-the thread has ended, and for a thread-local object that was constructed in it, until the object is destroyed.
+the thread has ended, and for a thread-local object that was constructed in it, until the object is destroyed. A run-time
+above it does so for what it keeps with [`okm_image.h`](../port/include/okm_image.h); the C++ run-time does for an exception.
+
+A thread that ends waits for the one that ended before it, which gives its stack back; nothing else in this library waits for
+a thread's end but `pthread_join` and an image that is closed.
 
 ## Threads this library did not start
 

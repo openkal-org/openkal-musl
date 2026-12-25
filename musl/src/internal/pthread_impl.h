@@ -157,11 +157,10 @@ hidden void __pthread_tsd_run_dtors();
 hidden void __malloc_tc_flush(void);
 
 /* The port's (port/src/okm_adopt.c, port/src/image). */
+#include <okm_image.h>
 hidden extern pthread_t __okm_first;
 hidden void __okm_second_context(void);
 hidden void __okm_adopted_end(void);
-hidden void *__okm_hold_code(void *);
-hidden void __okm_let_go(void *);
 hidden void __okm_image_storage_end(const void *);
 
 hidden void __pthread_key_delete_synccall(void (*)(void *), void *);

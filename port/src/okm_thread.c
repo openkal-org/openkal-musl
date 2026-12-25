@@ -50,20 +50,33 @@ struct okm_thread {
 	struct kal_task task;
 	void*  image;                 /* whose code the thread runs, held until it has ended */
 	jmp_buf back;                 /* where SYS_exit returns to */
-	volatile int finished;
-	struct okm_thread* next;
 };
 
 /* The context this one is, when it is not the first. The first context has no
  * such record, and the difference is what SYS_exit consults. It is kept beside
  * the thread pointer, in the same table and for the same reason. */
 
-/* Contexts that have finished and whose openkal handle has not yet been
- * released. openkal requires that a context be waited for at most once and
- * that it be waited for at all --- the implementation reclaims the stack it
- * supplied when the wait returns --- while POSIX lets a detached thread be
- * forgotten. The two are reconciled by waiting later rather than never. */
-static struct okm_thread* okm_done;
+/* THE CONTEXT THAT ENDED LAST, for which nobody has waited yet.
+ *
+ * openkal requires that a context be waited for, once: the implementation takes
+ * the stack it supplied back when the wait returns. POSIX lets a detached thread
+ * be forgotten. So WHO ENDS WAITS FOR THE ONE THAT ENDED BEFORE IT, as the last
+ * thing it does, when it holds nothing and nobody waits for it: one is left at any
+ * time, for the next to end, or for the image.
+ *
+ * NOT WHO BEGINS ONE, as until 0.32.0. `pthread_create' waited for those that had
+ * ended with the list of threads locked. Such a wait is over when the system has
+ * let the context go, and Windows does that under the lock under which it tells of
+ * a thread's end: a thread of the program that ended there and gave back what this
+ * library kept for it waited for the list, and the three went no further. */
+static struct okm_thread* g_ended;
+
+static void wait_for(struct okm_thread* t)
+{
+	if (!t) return;
+	okm_task_join(t->task);
+	okm_kal_free(t, sizeof *t, _Alignof(struct okm_thread));
+}
 
 /* THE NUMBERS THE C LIBRARY KNOWS CONTEXTS BY, AND WHY THESE BEGIN SO HIGH.
  *
@@ -93,36 +106,14 @@ int __okm_new_tid(void)
 	return now;
 }
 
-static void reap(void)
-{
-	okm_lock();
-	struct okm_thread** p = &okm_done;
-	while (*p) {
-		struct okm_thread* t = *p;
-		if (!__atomic_load_n(&t->finished, __ATOMIC_ACQUIRE)) { p = &t->next; continue; }
-		*p = t->next;
-		okm_unlock();
-		okm_task_join(t->task);
-		okm_kal_free(t, sizeof *t, _Alignof(struct okm_thread));
-		okm_lock();
-		p = &okm_done;
-	}
-	okm_unlock();
-}
-
 /* WHERE THE IMAGE THIS LIBRARY IS IN IS CLOSED (0.32.0), every context it started has
  * returned from it, for each held it, and this is none of them (openkal-image,
- * docs/images.md). They are waited for here, so that a plugin that starts threads
+ * docs/images.md): the last is waited for, so that a plugin that starts threads
  * leaves nothing of them. */
-void __okm_threads_leave(void)
-{
-	while (okm_done) {
-		struct okm_thread* const t = okm_done;
-		okm_done = t->next;
-		okm_task_join(t->task);
-		okm_kal_free(t, sizeof *t, _Alignof(struct okm_thread));
-	}
-}
+void __okm_threads_leave(void) { wait_for(__atomic_exchange_n(&g_ended, 0, __ATOMIC_ACQ_REL)); }
+
+/* The copy of a program (`fork') has no other context, and none to wait for. */
+void __okm_threads_forget(void) { g_ended = 0; }
 
 static void entry(void* p)
 {
@@ -144,16 +135,19 @@ static void entry(void* p)
 		kal_uintptr woken = 0;
 		okm_task_wake((const kal_u32*)t->ctid, 1, &woken);
 	}
-	/* The record is another context's to release from here (`reap'). */
+	/* The record is from here on the next one's to release. Its handle is there:
+	 * `pthread_create' holds the list of threads until it has it, and this context
+	 * left the list. */
 	void* const image = t->image;
-	__atomic_store_n(&t->finished, 1, __ATOMIC_RELEASE);
+	struct okm_thread* const before = __atomic_exchange_n(&g_ended, t, __ATOMIC_ACQ_REL);
 
 	/* The identity this context was known by may now be given to another, so
 	 * what was recorded against it is withdrawn before it can be. */
 	__okm_release_context();
+	wait_for(before);
 	/* The image may end here, and what it does then is done on this context
 	 * without a record: it is given one, and that ends as well. */
-	if (image) { __okm_let_go(image); __okm_adopted_end(); }
+	if (image) { okm_image_let_go(image); __okm_adopted_end(); }
 }
 
 int __clone(int (*fn)(void*), void* stack, int flags, void* arg, ...)
@@ -165,8 +159,6 @@ int __clone(int (*fn)(void*), void* stack, int flags, void* arg, ...)
 	int*  ctid = __builtin_va_arg(ap, int*);
 	__builtin_va_end(ap);
 	(void)stack; (void)flags;
-
-	reap();
 
 	struct okm_thread* t = kal_alloc(sizeof *t, _Alignof(struct okm_thread));
 	if (!t) return -EAGAIN;
@@ -197,11 +189,6 @@ int __clone(int (*fn)(void*), void* stack, int flags, void* arg, ...)
 		okm_kal_free(t, sizeof *t, _Alignof(struct okm_thread));
 		return -EAGAIN;
 	}
-
-	okm_lock();
-	t->next = okm_done;
-	okm_done = t;
-	okm_unlock();
 	return t->tid;
 }
 

@@ -891,10 +891,10 @@ header declares the port's functions that musl's sources call.
 -	}
 +	if (!libc.threaded) __okm_second_context();
 ...
-+	new->okm_image = __okm_hold_code((void *)(uintptr_t)entry);
++	new->okm_image = okm_image_hold((void *)(uintptr_t)entry);
 ...
  	if (ret < 0) {
-+		__okm_let_go(new->okm_image);
++		okm_image_let_go(new->okm_image);
 ```
 
 What is done as a thread ends, and before the second one begins, is the same for a context musl did not start, so it is in one

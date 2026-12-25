@@ -305,7 +305,7 @@ int __pthread_create(pthread_t *restrict res, const pthread_attr_t *restrict att
 	new->robust_list.head = &new->robust_list.head;
 	new->canary = self->canary;
 	new->sysinfo = self->sysinfo;
-	new->okm_image = __okm_hold_code((void *)(uintptr_t)entry);
+	new->okm_image = okm_image_hold((void *)(uintptr_t)entry);
 
 	/* Setup argument structure for the new thread on its stack.
 	 * It's safe to access from the caller only until the thread
@@ -361,7 +361,7 @@ int __pthread_create(pthread_t *restrict res, const pthread_attr_t *restrict att
 	__release_ptc();
 
 	if (ret < 0) {
-		__okm_let_go(new->okm_image);
+		okm_image_let_go(new->okm_image);
 		if (map) __munmap(map, size);
 		return -ret;
 	}

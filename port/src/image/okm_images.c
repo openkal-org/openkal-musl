@@ -116,6 +116,12 @@ __attribute__((__noinline__)) void *dlsym(void *restrict handle, const char *res
 	if (!at) failed("Symbol not found: %s", name);
 	return at;
 }
+#if _REDIR_TIME64
+/* Where times had thirty-two bits once, <dlfcn.h> gives it the name musl has for a program
+ * of sixty-four, and does so only where the types were seen before it: a unit asks for
+ * either. (The definition above has that name, for this unit has seen them.) */
+extern void *dlsym_as_declared(void *restrict, const char *restrict) __asm__("dlsym") __attribute__((__alias__("__dlsym_time64")));
+#endif
 
 /* --- an address ------------------------------------------------------------------ */
 
