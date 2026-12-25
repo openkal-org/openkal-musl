@@ -870,12 +870,12 @@ name). Each is read as `intptr_t`, the width of what was passed, and widened.
 
 ## What a thread and an image have, and where they end (0.32.0)
 
-### `src/internal/pthread_impl.h`, four fields
+### `src/internal/pthread_impl.h`, five fields
 
-`okm_memory`, `okm_objects`, `okm_storage` and `okm_image`, before the fields whose position is an interface: the memory of a
+`okm_memory`, `okm_objects`, `okm_storage`, `okm_image` and `okm_context`, before the fields whose position is an interface: the memory of a
 descriptor this port gave a context musl did not start (`port/src/okm_adopt.c`), the thread-local objects and variables of a
-thread of an ok image (`port/src/image/okm_thread_local.c`), and the image whose function the thread runs, which it holds. The
-header declares the port's functions that musl's sources call.
+thread of an ok image (`port/src/image/okm_thread_local.c`), the image whose function the thread runs, which it holds, and the
+port's record of its context (`port/src/okm_thread.c`). The header declares the port's functions that musl's sources call.
 
 ### `src/thread/pthread_create.c`
 
@@ -901,6 +901,17 @@ What is done as a thread ends, and before the second one begins, is the same for
 place (`port/src/okm_parts.c`). The placeholders for stdio's and the keys' names, which only that block used, went with it. The
 block also unblocked the signals musl's own threads send each other and registered the memory barrier of one kernel: this port
 sends no signal, and the registration is a call it refuses.
+
+### `src/thread/pthread_join.c`, one line
+
+```diff
+ 	__tl_sync(t);
++	__okm_context_over(t->okm_context);
+ 	if (res) *res = t->result;
+```
+
+The joiner waits for the thread's context (`kal_task_join`), which openkal requires of somebody, and which is over only after
+the run-times of the other images the thread called have destroyed what it had there.
 
 ### `src/thread/pthread_key_create.c`, two lines
 

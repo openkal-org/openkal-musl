@@ -1,0 +1,16 @@
+# An image image-dlopen places with a C library of its own in it: this package,
+# as the program's is, so that the process has two.
+[package]
+name    = "keeper"
+version = "0.1.0"
+
+[dependencies]
+openkal-musl = { path = "../../.." }
+
+[targets.keeper]
+kind = "shared"
+
+# As the program's (../mcpp.toml).
+[target.'cfg(os = "openkal")'.layers]
+compiler-runtime = false
+"c++-abi"        = false

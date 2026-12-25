@@ -45,10 +45,11 @@
  *
  * WHO READS AND WHO WRITES. A context looks up itself and nobody else, on every
  * use of its error value, so a lookup takes no lock and writes nothing. An entry
- * is made and withdrawn under one, by the context it is of. A table that was
- * replaced stays where it is, whole, for a reader that has it in hand: what is in
- * it is what the new one began with, and all of them together are smaller than
- * the last. */
+ * is made, changed and withdrawn under one, by the context it is of: another may
+ * be making the next table of this one, and what was written to an entry it had
+ * copied would be lost. A table that was replaced stays where it is, whole, for a
+ * reader that has it in hand: what is in it is what the new one began with, and
+ * all of them together are smaller than the last. */
 #define OKM_FIRST 256        /* entries of the first table; a power of two */
 
 struct okm_slot {
@@ -145,13 +146,13 @@ static struct okm_table* roomy(void)
 
 static void record(kal_uintptr me, uintptr_t tp, void* self)
 {
-	struct okm_slot* const s = find(me);
-	if (s) { s->tp = tp; s->self = self; return; }
 	okm_mutex_lock(&g_table_lock, OKM_STAT_FUTEX_WAITS);
-	struct okm_table* const t = roomy();
-	if (t) put_in(t, me, tp, self);
+	struct okm_slot* const s = find(me);
+	struct okm_table* const t = s ? 0 : roomy();
+	if (s) { s->tp = tp; s->self = self; }
+	else if (t) put_in(t, me, tp, self);
 	okm_mutex_unlock(&g_table_lock);
-	if (t) return;
+	if (s || t) return;
 	static const char m[] = "openkal-musl: no memory to record another execution context\n";
 	kal_abort(m, sizeof m - 1);
 }
@@ -217,8 +218,10 @@ void* __okm_get_self(void)
 
 void __okm_set_self(void* value)
 {
+	okm_mutex_lock(&g_table_lock, OKM_STAT_FUTEX_WAITS);
 	struct okm_slot* const s = find(key_of(OKM_CONTEXT_ID()));
 	if (s) s->self = value;
+	okm_mutex_unlock(&g_table_lock);
 }
 
 /* Called as the last thing a context does here, so that the identity may be reused. */

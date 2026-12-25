@@ -63,6 +63,7 @@ struct pthread {
 	void *okm_objects;
 	void *okm_storage;
 	void *okm_image;
+	void *okm_context;
 
 	/* Part 3 -- the positions of these fields relative to
 	 * the end of the structure is external and internal ABI. */
@@ -161,6 +162,7 @@ hidden void __malloc_tc_flush(void);
 hidden extern pthread_t __okm_first;
 hidden void __okm_second_context(void);
 hidden void __okm_adopted_end(void);
+hidden void __okm_context_over(void *);
 hidden void __okm_image_storage_end(const void *);
 
 hidden void __pthread_key_delete_synccall(void (*)(void *), void *);

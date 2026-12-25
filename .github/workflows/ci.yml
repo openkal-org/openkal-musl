@@ -1384,7 +1384,7 @@ jobs:
   # (or the one MCPP_SOURCE_REF names), and the same bytes then run through
   # okrun on four systems.
   #
-  #   image-dlopen            eleven observations of placing another image
+  #   image-dlopen            placing another image, and one with a C library of its own
   #   image-early-constructor the library is up before a program's constructor
   #   image-names             a name beneath a volume, spelled as its environment allows
   #   routing-scratch         mutations, copy offsets, null names and concurrent closes
@@ -1440,6 +1440,7 @@ jobs:
           for arch in x86_64 aarch64; do
             mkdir -p "out/$arch"
             ( cd examples/image-dlopen/plugin && mcpp build --target "$arch-openkal" )
+            ( cd examples/image-dlopen/keeper && mcpp build --target "$arch-openkal" )
             ( cd examples/image-dlopen && mcpp build --target "$arch-openkal" )
             ( cd examples/image-early-constructor && mcpp build --target "$arch-openkal" )
             ( cd examples/image-in-a-program/library && mcpp build --release --target "$arch-openkal" )
@@ -1451,6 +1452,7 @@ jobs:
             ( cd examples/vectors && mcpp build --target "$arch-openkal" )
             ( cd bench && mcpp build --release --target "$arch-openkal" )
             cp examples/image-dlopen/plugin/target/"$arch"-openkal/*/bin/libplug.okso "out/$arch/"
+            cp examples/image-dlopen/keeper/target/"$arch"-openkal/*/bin/libkeeper.okso "out/$arch/"
             cp examples/image-dlopen/target/"$arch"-openkal/*/bin/image-dlopen.oke "out/$arch/"
             cp examples/image-early-constructor/target/"$arch"-openkal/*/bin/image-early-constructor.oke "out/$arch/"
             cp examples/image-in-a-program/library/target/"$arch"-openkal/*/bin/libwords.okso "out/$arch/"
@@ -1543,7 +1545,7 @@ jobs:
           a='${{ matrix.arch }}'
           if command -v sha256sum > /dev/null; then (cd out && sha256sum -c SHA256SUMS)
           else (cd out && shasum -a 256 -c SHA256SUMS); fi
-          "$OKRUN" "out/$a/image-dlopen.oke" "out/$a/libplug.okso" | tr -d '\r' | tee dlopen.log
+          "$OKRUN" "out/$a/image-dlopen.oke" "out/$a/libplug.okso" "out/$a/libkeeper.okso" | tr -d '\r' | tee dlopen.log
           grep -q -- '-- failures: 0 --' dlopen.log || { echo "::error::image-dlopen"; exit 1; }
           "$OKRUN" "out/$a/image-early-constructor.oke" | tr -d '\r' | tee early.log
           "$OKRUN" "out/$a/malloc-threads.oke" | tr -d '\r' | tee malloc-threads.log

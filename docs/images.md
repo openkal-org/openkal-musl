@@ -50,8 +50,10 @@ An image stays while something of it is in use. This library holds an image for 
 the thread has ended, and for a thread-local object that was constructed in it, until the object is destroyed. A run-time
 above it does so for what it keeps with [`okm_image.h`](../port/include/okm_image.h); the C++ run-time does for an exception.
 
-A thread that ends waits for the one that ended before it, which gives its stack back; nothing else in this library waits for
-a thread's end but `pthread_join` and an image that is closed.
+`pthread_join` waits for the thread's context, and so for what the thread has in an image with another C library: the loader
+tells that library once the context has left this one, and what the thread has there is destroyed then. A detached thread
+that ends waits for the one that ended so before it, which gives its stack back; nothing else in this library waits for a
+thread's end but an image that is closed.
 
 ## Threads this library did not start
 

@@ -1,8 +1,10 @@
 /* `dlopen' and its family in an ok image: one loader has the images of the process, and
- * the program asks it (openkal-image, oki.h). The image to place is the first argument. */
+ * the program asks it (openkal-image, oki.h). The image to place is the first argument, one
+ * that has a C library of its own the second. */
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <link.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -32,9 +34,33 @@ static int count(struct dl_phdr_info* info, size_t size, void* data)
 	return 0;
 }
 
+static int (*visit)(int*);
+static int ended;
+static void* visitor(void* p) { return visit(&ended) ? p : 0; }
+
+/* WHAT A THREAD HAS IN AN IMAGE WITH ANOTHER C LIBRARY IS GONE WHEN IT HAS BEEN JOINED
+ * (0.32.0): that library is told of the end after ours, which released who waits. */
+static void joined(const char* name)
+{
+	void* const h = dlopen(name, RTLD_NOW);
+	if (!h) printf("  (dlerror: %s)\n", dlerror());
+	visit = h ? (int (*)(int*))dlsym(h, "keeper_visit") : 0;
+	check(visit != 0, "an image with a C library of its own is placed");
+	if (!visit) return;
+	int all = 1;
+	for (int i = 1; i <= 20; i++) {
+		pthread_t t;
+		void* failed = 0;
+		all = all && !pthread_create(&t, 0, visitor, &t) && !pthread_join(t, &failed) && !failed
+		      && __atomic_load_n(&ended, __ATOMIC_ACQUIRE) == i;
+	}
+	check(all, "what a thread has there is destroyed when the thread has been joined");
+	check(dlclose(h) == 0, "and the image is closed");
+}
+
 int main(int argc, char** argv)
 {
-	if (argc < 2) { puts("usage: image-dlopen <libplug.okso>"); return 2; }
+	if (argc < 2) { puts("usage: image-dlopen <libplug.okso> [<libkeeper.okso>]"); return 2; }
 
 	check(dlopen("no-such-image.okso", RTLD_NOW) == 0, "an image that is not there is not placed");
 	const char* why = dlerror();
@@ -87,6 +113,8 @@ int main(int argc, char** argv)
 	      "the image is no longer listed, and the list says that it changed");
 	check(dlclose(h) != 0 && dlerror() != 0 && dlerror() == 0, "a handle that was closed is reported, once");
 	check(dlopen(argv[1], RTLD_NOW | RTLD_NOLOAD) == 0, "and the image is not there to be opened again without its file");
+
+	if (argc > 2) joined(argv[2]);
 
 	printf("-- failures: %d --\n", failures);
 	return failures ? 1 : 0;
