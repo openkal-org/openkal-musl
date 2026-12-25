@@ -346,7 +346,7 @@ static int start_program(int bound, int convey, kal_uintptr nulls, struct kal_jo
 	 * first, under the name `getcwd' reports, as a start without grants names
 	 * it. An implementation that does not claim KAL_PROCESS_PROP_GRANT_DIR is
 	 * asked as before. */
-	struct kal_preopen grants[16];
+	struct kal_preopen grants[OKM_MAX_PREOPEN];
 	kal_uintptr granted = 0;
 	/* `convey' is false for a start that asked for nothing beyond the three
 	 * streams (`posix_spawn_file_actions_addclosefrom_np(&fa, 3)', 0.30.4): no
@@ -354,7 +354,7 @@ static int start_program(int bound, int convey, kal_uintptr nulls, struct kal_jo
 	 * one reaches the program. An empty list would still be a variable. */
 	if (convey && (props & KAL_PROCESS_PROP_GRANT_DIR) && work_name && work_name[0]) {
 		grants[granted++] = (struct kal_preopen){ work, work_name, slen(work_name) };
-		for (int i = 0; i < okm_preopen_count() && granted < 16; i++) {
+		for (int i = 0; i < okm_preopen_count() && granted < OKM_MAX_PREOPEN; i++) {
 			struct kal_dir d;
 			const char* name;
 			size_t len;

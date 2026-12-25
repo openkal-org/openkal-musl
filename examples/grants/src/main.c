@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <openkal.h>
@@ -157,6 +158,65 @@ static int read_only(struct kal_dir from, const char* path, struct kal_dir* out)
 	return e == kal_ok;
 }
 
+/* As many directories as a start gives a program (openkal's own programs are
+ * given 64 at most): each is known by its name, here and in a program this one
+ * starts in turn. The first one not found is the status. */
+#define MANY 60
+static int many(const char* top, int again)
+{
+	for (int i = 0; i < MANY; i++) {
+		char name[4096];
+		snprintf(name, sizeof name, "%s/given-%02d/file", top, i);
+		if (access(name, R_OK) != 0) return 1 + i;
+	}
+	if (!again) return 0;
+	char* argv[] = { g_self, "--many-third", (char*)top, 0 };
+	pid_t pid;
+	int status = 0;
+	if (posix_spawn(&pid, g_self, 0, 0, argv, environ)) return 100;
+	if (waitpid(pid, &status, 0) != pid || !WIFEXITED(status)) return 101;
+	return WEXITSTATUS(status) ? 128 + WEXITSTATUS(status) : 0;
+}
+
+static void given_many(const char* dir, const char* bin)
+{
+	static struct kal_preopen all[1 + MANY];
+	static char names[MANY][4096], file[4096];
+	int made = 1;
+	for (int i = 0; i < MANY; i++) {
+		snprintf(names[i], sizeof names[i], "%s/given-%02d", dir, i);
+		snprintf(file, sizeof file, "%s/file", names[i]);
+		made = made && mkdir(names[i], 0700) == 0;
+		const int fd = open(file, O_CREAT | O_WRONLY, 0600);
+		made = made && fd >= 0 && close(fd) == 0;
+		all[1 + i] = (struct kal_preopen){ { 0 }, names[i], strlen(names[i]) };
+		made = made && kal_fs_open_dir(root(), names[i] + 1, strlen(names[i] + 1), &all[1 + i].dir) == kal_ok;
+	}
+	/* The one it runs in holds none of them: each is known by its own name or
+	 * not at all. */
+	struct kal_dir where = { 0 };
+	made = made && kal_fs_open_dir(root(), bin + 1, strlen(bin + 1), &where) == kal_ok;
+	check(made, "sixty more directories");
+	all[0] = (struct kal_preopen){ where, bin, strlen(bin) };
+	const char* args[] = { g_self, "--many", dir };
+	const kal_uintptr lens[] = { strlen(g_self), 6, strlen(dir) };
+	const struct kal_spawn how = { root(), where, 0, all, 1 + MANY, 0 };
+	struct kal_process p = { 0 };
+	int status = -1, terminated = 0;
+	if (kal_process_spawn(&how, g_self + 1, strlen(g_self + 1), args, lens, 3, 0, 0, 0, 0, &p) == kal_ok) {
+		kal_process_wait(p, &status, &terminated);
+		kal_close((struct kal_handle){KAL_KIND_PROCESS, (p).h});
+	}
+	check(!terminated && status == 0, "a program given so many finds a file in each, and so does one it starts");
+	if (status) printf("   it reported %d\n", status);
+	for (int i = 0; i < MANY; i++) {
+		snprintf(file, sizeof file, "%s/file", names[i]);
+		unlink(file); rmdir(names[i]);
+		kal_close((struct kal_handle){KAL_KIND_DIR, all[1 + i].dir.h});
+	}
+	kal_close((struct kal_handle){KAL_KIND_DIR, where.h});
+}
+
 int main(int argc, char** argv)
 {
 	/* The mtest protocol where a runner asked for it (tests/mtest_protocol.h). */
@@ -171,6 +231,7 @@ int main(int argc, char** argv)
 	if (argc > 1 && !strcmp(argv[1], "--second")) return child();
 	if (argc > 1 && !strcmp(argv[1], "--third")) return grandchild();
 	if (argc > 2 && !strcmp(argv[1], "--recording")) return recording(argv[2]);
+	if (argc > 2 && !strncmp(argv[1], "--many", 6)) return many(argv[2], !argv[1][6]);
 
 	printf("-- openkal-musl grants probe --\n");
 	if (!(kal_props(KAL_IFACE_PROCESS) & KAL_PROCESS_PROP_GRANT_DIR)
@@ -203,6 +264,8 @@ int main(int argc, char** argv)
 	printf("   the third program reported %d\n", status);
 	check(!terminated && status != 61, "a program it starts holds them read-only too: it creates nothing there");
 	check(!terminated && status == 60, "and is refused the creation");
+
+	given_many(dir, bin);
 
 	/* A HELD DIRECTORY RECORDED AT THE PROGRAM'S OWN REQUEST: a program started
 	 * through posix_spawn records the root, asks about an absent name and reads

@@ -408,7 +408,7 @@ int okm_fd_get_cloexec(int fd)
  * into the caller's buffer instead of answering with a pointer into its own,
  * which is what lets this library behave the same whether the implementation is
  * linked into it, loaded beside it, or across a boundary. */
-static struct { struct kal_dir dir; char name[256]; size_t len; } g_pre[16];
+static struct { struct kal_dir dir; char name[256]; size_t len; } g_pre[OKM_MAX_PREOPEN];
 static int g_npre;
 
 struct kal_dir okm_cwd_dir;
@@ -513,7 +513,7 @@ void okm_table_init_streams(void)
 
 	const kal_uintptr n = okm_fs_preopen_count();
 	g_npre = 0;
-	for (kal_uintptr i = 0; i < n && g_npre < 16; i++) {
+	for (kal_uintptr i = 0; i < n && g_npre < OKM_MAX_PREOPEN; i++) {
 		struct kal_dir d; kal_uintptr l = 0;
 		/* The name is copied into this layer's own storage. It answered with a
 		 * pointer into the implementation's, which is meaningful only while the
