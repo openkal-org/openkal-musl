@@ -25,7 +25,9 @@ int    __okm_argc(void);
 extern char** __environ;
 
 extern __typeof(oki_exit)   oki_exit   __attribute__((__weak__));
+#if !OKM_EXPORTED   /* a library for several images: who loads them has to say when they end */
 extern __typeof(oki_at_end) oki_at_end __attribute__((__weak__));
+#endif
 
 hidden volatile int __okm_ending;
 

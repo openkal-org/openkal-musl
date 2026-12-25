@@ -43,7 +43,8 @@ another form every part is there.
 | the image is closed | what it registered runs, its streams are written out, the descriptors it did not close are closed, its threads are waited for, and all its memory is given back. A plugin that is opened and closed again and again leaves nothing |
 
 What `atexit` and `__cxa_atexit` register is kept with the image it was registered for. An image that is closed while the
-program goes on runs its own then (`__cxa_finalize`), and the program's end finds nothing that names code that is gone.
+program goes on runs its own then (`__cxa_finalize`), and the program's end finds nothing that names code that is gone. What
+it gave `at_quick_exit` and `pthread_atfork` is forgotten with it.
 
 An image stays while something of it is in use. This library holds an image for a thread whose function lies in it, until
 the thread has ended, and for a thread-local object that was constructed in it, until the object is destroyed. A run-time
@@ -91,6 +92,21 @@ image that uses them is refused by an earlier one before any of it runs, and one
 
 ## Replacing the allocation functions
 
-`malloc`, `free`, `calloc`, `realloc`, `aligned_alloc` and `malloc_usable_size` are weak definitions in an image and in an
-ELF program. A program that defines them replaces them, and this library's own functions keep calling their own allocator by
-other names.
+`malloc` and its family (`free`, `calloc`, `realloc`, `aligned_alloc`, `malloc_usable_size`, `memalign`, `posix_memalign`,
+`reallocarray`, `valloc`) are weak definitions in an image and in an ELF program. A program that defines them replaces them,
+and what this library allocates for itself it takes from its own allocator, by other names. `<stdlib.h>` and `<malloc.h>`
+declare them visible, so an image that defines one exports it, and
+[the loader](https://github.com/openkal-org/openkal-image/blob/main/docs/images.md#which-definition) gives it to every image
+of the program that calls it.
+
+## One copy for several images
+
+An image holds this library itself, and two such images in one process share nothing of it. With the feature `exported` it is
+compiled to be an image of its own, which others use: its public names can be exported, and which of them are is stated by the
+link that makes the image. [libokrt](https://github.com/openkal-org/libokrt) is that image, with the C++ run-time.
+
+| Matter | With `exported` |
+|---|---|
+| visibility | protected: this library's calls of its own functions are bound within it, those of the allocation functions to the program's where it has some |
+| `atexit`, `at_quick_exit`, `pthread_atfork` | not defined here. Each image has them itself, for they say which image registers |
+| the loader | has to tell of the end of a thread and of the program: a loader without `oki_at_end` (before okrun 0.10.0) refuses the image |

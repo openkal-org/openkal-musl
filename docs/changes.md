@@ -19,8 +19,12 @@ Newest first, as the README kept them before it was shortened; the README states
 - **An image holds the parts of the library it uses** (`port/src/okm_parts.h`). An image of one addition was 730 KB.
 - In another's process (openkal clause 10.2) a relative name begins where the program works at that moment. The directory
   was taken once, as the image was opened.
-- `free`, `calloc`, `realloc`, `aligned_alloc` and `malloc_usable_size` are weak on ELF as `malloc` was, so a program that
-  defines its own allocation functions links.
+- **The allocation functions of a program serve its whole process.** `free`, `calloc`, `realloc`, `aligned_alloc`,
+  `malloc_usable_size`, `memalign`, `posix_memalign`, `reallocarray` and `valloc` are weak on ELF as `malloc` was, so a program
+  that defines its own links; and it exports them, so the images it uses call them too.
+- The feature `exported` compiles this library as one that several images share
+  ([libokrt](https://github.com/openkal-org/libokrt)).
+- What an image gave `at_quick_exit` and `pthread_atfork` is forgotten as it is closed.
 - The stack's guard and the allocator's cookie are drawn from `openkal.random` where the implementation has it. They were
   derived from the clock. A frame whose guard was written over ends the program with a sentence, where it was a fault.
 - A thread's end reaches the allocator after the destructors of its keys. Before, a destructor that allocated gave the

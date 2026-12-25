@@ -368,6 +368,12 @@ posix = { defines = ["_XOPEN_SOURCE=700"] }
 # The compiler-rt builtins of an ok image (`<arch>-openkal'); nothing on any
 # other target. See the image form's feature-deps below.
 image-builtins = []
+# AN IMAGE THAT IS THE C LIBRARY FOR OTHERS (0.32.0; libokrt, not a program). A platform
+# compiles what an image holds with hidden names, so that a program exports nothing of
+# its C library. Here they can be exported, and the link states which are
+# (`--version-script'). `protected': this library's own calls stay bound within it, except
+# to the allocation functions, which a program may replace (port/include/stdlib.h).
+exported = { flags = [{ glob = "**", cflags = ["-fvisibility=protected"], defines = ["OKM_EXPORTED=1"] }] }
 
 # THE ALLOCATOR, AND EXACTLY ONE OF THE TWO (0.26.0).
 #
@@ -390,7 +396,8 @@ image-builtins = []
 # withheld under it: `malloc' (lite_malloc.c, whose weak `malloc' and
 # `__libc_malloc' reach the allocator through a second call), `free',
 # `realloc', and `calloc' with its internal twin (which clear what the
-# allocator already knows to be zero).
+# allocator already knows to be zero); and the four that are written on
+# these, which a program may define as well (0.32.0).
 malloc-mimalloc = { sources = [
   "port/src/mimalloc/*.c",
   "!musl/src/malloc/lite_malloc.c",
@@ -398,6 +405,10 @@ malloc-mimalloc = { sources = [
   "!musl/src/malloc/realloc.c",
   "!musl/src/malloc/calloc.c",
   "!musl/src/malloc/libc_calloc.c",
+  "!musl/src/malloc/memalign.c",
+  "!musl/src/malloc/posix_memalign.c",
+  "!musl/src/malloc/reallocarray.c",
+  "!musl/src/legacy/valloc.c",
 ] }
 malloc-mallocng = { sources = [
   "musl/src/malloc/mallocng/*.c",
@@ -447,10 +458,12 @@ sources = [
   # Replaced in port/src/okm_clock.c (0.26.0): the monotonic and the wall
   # clock read without the system call dispatcher.
   "!musl/src/time/clock_gettime.c",
-  # Replaced in port/src/okm_atexit.c (0.32.0): musl keeps the functions to run at
-  # the end without the image each was registered for, and an ok image may end
-  # before the program does.
+  # Replaced in port/src/okm_atexit.c and okm_atfork.c (0.32.0): musl keeps the
+  # functions to run at the end, and those a duplication calls, without the image
+  # each was registered for, and an ok image may end before the program does.
   "!musl/src/exit/atexit.c",
+  "!musl/src/exit/at_quick_exit.c",
+  "!musl/src/thread/pthread_atfork.c",
   "!musl/src/env/__libc_start_main.c",
   "!musl/src/env/__init_tls.c",
   # Replaced in port/src/okm_start.c (0.27.0): while a snapshot's initialisers
