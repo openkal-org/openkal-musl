@@ -35,6 +35,11 @@ static void says(const char* what)
 	printf("%s\n", what);
 }
 
+/* What a C++ run-time asks of this library for a thread-local object with a destructor. */
+int __cxa_thread_atexit_impl(void (*)(void*), void*, void*);
+extern char __dso_handle;
+static void an_object_of(void* thread) { says(thread); }
+
 static void registered(void)       { says("registered"); }
 static void registered_quick(void) { says("registered for a quick end"); fflush(stdout); }
 __attribute__((__destructor__)) static void finaliser(void) { says("finaliser"); }
@@ -50,6 +55,7 @@ int main(int argc, char** argv)
 	if (atexit(registered) || at_quick_exit(registered_quick) || pthread_create(&one, 0, waits, 0)) return 9;
 	sem_wait(&there);
 
+	__cxa_thread_atexit_impl(an_object_of, "an object of the first thread", &__dso_handle);
 	printf("main\n");
 	if (!strcmp(how, "return")) return 3;
 	if (!strcmp(how, "exit")) exit(3);

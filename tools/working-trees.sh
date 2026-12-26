@@ -51,7 +51,10 @@ fetch() {
     local org=mcpplibs
     case "$repo" in openkal|openkal-*) org=openkal-org ;; esac
     git clone --quiet "https://github.com/$org/$repo.git" "$at"
-    if git -C "$at" rev-parse --verify --quiet "origin/$branch" > /dev/null; then
+    # A branch of this package's branch's name is the other half of one change. `main' is no such
+    # half: every repository has one, and on this package's main it was taken before the release
+    # below, so the run after each merge failed on trees that were not in step.
+    if [ "$branch" != main ] && git -C "$at" rev-parse --verify --quiet "origin/$branch" > /dev/null; then
         git -C "$at" checkout --quiet "origin/$branch"
         echo "$repo is at $branch $(git -C "$at" rev-parse --short HEAD)"
     elif [ -n "$release" ] && git -C "$at" rev-parse --verify --quiet "refs/tags/$release" > /dev/null; then

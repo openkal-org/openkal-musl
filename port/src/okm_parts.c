@@ -88,7 +88,11 @@ void __okm_keys(enum okm_event what)
 void __okm_functions(enum okm_event what)
 {
 #if OKM_IMAGE
-	if (what == OKM_STARTS || what == OKM_SEALED) __okm_ask_to_be_told();
+	/* THE LOADER OF THIS PROCESS (0.32.1). What the one that made a snapshot was asked is not in the
+	 * snapshot, and nobody told a program that began from one of its end: the finalisers ran and this
+	 * library took itself for one that is closed, so the objects of the first thread were not destroyed
+	 * and the memory was given back beneath the threads that ran on. */
+	if (what == OKM_STARTS || what == OKM_RESUMED) __okm_ask_to_be_told();
 #endif
 	if (what == OKM_ENDS || what == OKM_LEAVES) __funcs_on_exit();
 }
