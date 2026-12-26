@@ -2939,6 +2939,8 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 		return e == kal_ok ? 0 : -okm_errno(e);
 	}
 #endif
+	/* By number it is asked by the C++ run-time, at every static object of a function (`__cxa_guard_acquire'), and
+	 * kept until that object is made: it holds nothing of the start. A program asks by `gettid' (okm_thread.c). */
 	case SYS_gettid:      return (syscall_arg_t)OKM_CONTEXT_ID();
 	case SYS_getpid:      return (syscall_arg_t)okm_self_pid();
 

@@ -1,0 +1,16 @@
+# What a program's initialiser is told of the start, the first time and from a snapshot (0.32.1): check.sh runs it.
+[package]
+name    = "image-initialiser"
+version = "0.1.0"
+
+[dependencies]
+openkal-musl = { path = "../.." }
+
+[targets.image-initialiser]
+kind = "bin"
+main = "src/main.c"
+
+# The image form, as image-ends states it.
+[target.'cfg(os = "openkal")'.layers]
+compiler-runtime = false
+"c++-abi"        = false

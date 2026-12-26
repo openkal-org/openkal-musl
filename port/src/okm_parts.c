@@ -88,7 +88,7 @@ void __okm_keys(enum okm_event what)
 void __okm_functions(enum okm_event what)
 {
 #if OKM_IMAGE
-	if (what == OKM_STARTS || what == OKM_SEALED) __okm_ask_to_be_told();
+	if (what == OKM_STARTS) __okm_ask_to_be_told();
 #endif
 	if (what == OKM_ENDS || what == OKM_LEAVES) __funcs_on_exit();
 }

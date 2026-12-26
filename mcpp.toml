@@ -1,7 +1,7 @@
 [package]
 namespace   = "mcpplibs"
 name        = "openkal-musl"
-version     = "0.32.0"
+version     = "0.32.1"
 # `embed' and `exclude' on a dependency edge (the allocator, below) are mcpp
 # 2026.11.2.1's; an older engine refuses the edge rather than building a C
 # library without its allocator.
@@ -470,6 +470,9 @@ sources = [
   # run, a named value is a question for the start, which the runner making the
   # snapshot refuses (port/src/okm.h).
   "!musl/src/env/getenv.c",
+  # Replaced in port/src/okm_thread.c (0.32.1), for the same reason: the context the
+  # initialisers run on has a number of no start.
+  "!musl/src/linux/gettid.c",
   "!musl/src/thread/__set_thread_area.c",
   "!musl/src/thread/clone.c",
   # Replaced in port/src/okm_thread.c: musl leaves for a 256-byte shared stack

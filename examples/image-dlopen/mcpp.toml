@@ -20,3 +20,10 @@ main = "src/main.c"
 [target.'cfg(os = "openkal")'.layers]
 compiler-runtime = false
 "c++-abi"        = false
+
+# What checks and runs the image knows the loader's names (`oki_open' and its fellows), which the group of the
+# platform a released mcpp selects may not: openkal-image 0.10.0 is the first that has them.
+[target.'cfg(os = "openkal")'.tools]
+okld   = "openkal-tools@0.10.2"
+okrun  = "openkal-tools@0.10.2"
+okprof = "openkal-tools@0.10.2"
