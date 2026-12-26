@@ -38,9 +38,10 @@ env:
   # published, MCPP_SOURCE_REF builds the same candidate from source.
   # 0.29.6: 2026.11.13.1, which selects by `cfg(object-format)' and `cfg(interface)'.
   # 0.32.1: 2026.12.24.1, whose default platform (0.33.14) is of the openkal 0.27 family.
-  MCPP_VERSION: 2026.12.24.1
+  # 2026.12.26.1: what the main of openkal-platform (0.34.0) asks for, which a run on this main builds images by.
+  MCPP_VERSION: 2026.12.26.1
   # okrun is built from openkal-image, whose openkal-run states its own floor.
-  OKRUN_MCPP_VERSION: 2026.12.24.1
+  OKRUN_MCPP_VERSION: 2026.12.26.1
   XLINGS_VERSION: v2026.12.21.3
   # The mtest engine the probes and the bench are run under and reported with
   # (tools/run-probe.sh with MTEST set; tests/mtest_protocol.h is what they
