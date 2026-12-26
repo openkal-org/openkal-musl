@@ -38,9 +38,10 @@ env:
   # published, MCPP_SOURCE_REF builds the same candidate from source.
   # 0.29.6: 2026.11.13.1, which selects by `cfg(object-format)' and `cfg(interface)'.
   # 0.32.1: 2026.12.24.1, whose default platform (0.33.14) is of the openkal 0.27 family.
-  MCPP_VERSION: 2026.12.24.1
+  # 2026.12.26.1: what the main of openkal-platform (0.34.0) asks for, which a run on this main builds images by.
+  MCPP_VERSION: 2026.12.26.1
   # okrun is built from openkal-image, whose openkal-run states its own floor.
-  OKRUN_MCPP_VERSION: 2026.12.24.1
+  OKRUN_MCPP_VERSION: 2026.12.26.1
   XLINGS_VERSION: v2026.12.21.3
   # The mtest engine the probes and the bench are run under and reported with
   # (tools/run-probe.sh with MTEST set; tests/mtest_protocol.h is what they
@@ -1415,13 +1416,14 @@ jobs:
             mcpp --version
             # A platform named by its branch is cloned before any index is looked at, and what it needs
             # is then looked up in an index a new machine does not have. What the branches of this name
-            # hold and the index does not list yet is listed on this machine (openkal's tools/unreleased.py).
+            # hold, or the mains where openkal has no such branch, and the index does not list yet is listed
+            # on this machine (openkal's tools/unreleased.py): the mains are merged before they are released.
             mcpp index update
-            if [ "$GITHUB_EVENT_NAME" = pull_request ] && git ls-remote --exit-code --heads https://github.com/openkal-org/openkal.git "$MUSL_WORKTREE_REF" > /dev/null; then
-              curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/unreleased.py" \
-                   "https://raw.githubusercontent.com/openkal-org/openkal/$MUSL_WORKTREE_REF/tools/unreleased.py"
-              python3 "$RUNNER_TEMP/unreleased.py" "$MUSL_WORKTREE_REF"
-            fi
+            branch="$MUSL_WORKTREE_REF"
+            git ls-remote --exit-code --heads https://github.com/openkal-org/openkal.git "$branch" > /dev/null || branch=main
+            curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/unreleased.py" \
+                 "https://raw.githubusercontent.com/openkal-org/openkal/$branch/tools/unreleased.py"
+            python3 "$RUNNER_TEMP/unreleased.py" "$branch"
             exit 0
           fi
           xlings install mcpp -y -g
@@ -1527,14 +1529,13 @@ jobs:
           # THE SAME-NAMED BRANCH, as the images were built against: an image
           # of this branch imports what the loader of that branch binds. What it
           # names and the index does not list yet is listed on this machine, as
-          # its release will be (openkal's tools/unreleased.py).
+          # its release will be (openkal's tools/unreleased.py). Where openkal has no such branch, the mains.
           branch="$MUSL_WORKTREE_REF"
-          if [ "$GITHUB_EVENT_NAME" = pull_request ] && git ls-remote --exit-code --heads https://github.com/openkal-org/openkal.git "$branch" > /dev/null; then
-            curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/unreleased.py" \
-                 "https://raw.githubusercontent.com/openkal-org/openkal/$branch/tools/unreleased.py"
-            python=python3; [ "$RUNNER_OS" = Windows ] && python=python
-            "$python" "$RUNNER_TEMP/unreleased.py" "$branch"
-          fi
+          git ls-remote --exit-code --heads https://github.com/openkal-org/openkal.git "$branch" > /dev/null || branch=main
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/unreleased.py" \
+               "https://raw.githubusercontent.com/openkal-org/openkal/$branch/tools/unreleased.py"
+          python=python3; [ "$RUNNER_OS" = Windows ] && python=python
+          "$python" "$RUNNER_TEMP/unreleased.py" "$branch"
           git clone --quiet https://github.com/openkal-org/openkal-image.git "$RUNNER_TEMP/oi"
           if git -C "$RUNNER_TEMP/oi" rev-parse --verify --quiet "origin/$branch" > /dev/null; then
             git -C "$RUNNER_TEMP/oi" checkout --quiet "origin/$branch"
