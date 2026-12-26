@@ -659,7 +659,7 @@ file.
 | | |
 | --- | --- |
 | `examples/posix` | 32 observations, each written so that it can fail |
-| `examples/net` | 62 over sockets, ports, datagrams and readiness, on the loopback address |
+| `examples/net` | 64 over sockets, ports, datagrams and readiness, on the loopback address |
 | `examples/subprocess` | 22 observations: another program started five ways, where its output went in each of them, how an abnormal end is reported, and three refusals checked as refusals |
 | `examples/identifiers` | three names a program above this library may use, asserted by compiling |
 | `examples/process-identity` | 13 observations: `getpid` is the environment's identifier, another program finds a running one by it (`kill(pid, 0)`, `getsid`) and an ended one gone, and the scheduling policies and nice values reach a context's claim on the processors (0.24.0) |

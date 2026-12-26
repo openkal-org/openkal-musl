@@ -149,6 +149,20 @@ static void sixth_version(void)
 	close(rx);
 }
 
+/* As many as there are descriptors for, less those the program has. The table of
+ * sockets had 128 entries until 0.32.2 and `socket' reported ENFILE. */
+static void many(void)
+{
+	enum { N = 1000 };
+	static int all[N];
+	int made = 0;
+	while (made < N && (all[made] = socket(AF_INET, SOCK_STREAM, 0)) >= 0) made++;
+	check(made == N, "a thousand sockets are made at once");
+	int closed = 0;
+	for (int i = 0; i < made; i++) closed += close(all[i]) == 0;
+	check(closed == made, "and closed");
+}
+
 int main(void)
 {
 	/* The mtest protocol where a runner asked for it (tests/mtest_protocol.h). */
@@ -298,6 +312,7 @@ int main(void)
 
 	ports();
 	sixth_version();
+	many();
 
 	/* --- datagrams ----------------------------------------------------------- */
 
