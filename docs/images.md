@@ -42,6 +42,10 @@ another form every part is there.
 | the program ends | the loader tells this library: the thread-local objects of the calling thread are destroyed, then what was registered runs, the last first, whichever image registered it. The finalisers of the images follow, and the last of this library's writes out what the streams hold |
 | the image is closed | what it registered runs, its streams are written out, the descriptors it did not close are closed, its threads are waited for, and all its memory is given back. A plugin that is opened and closed again and again leaves nothing |
 
+A runner of before openkal-image 0.10.0 is not asked and does not tell. A program that uses nothing newer runs on it: what was
+registered runs as `main` returns, the runner then runs the finalisers, and the last of this library's writes the streams out.
+`exit` ends the process there without the finalisers.
+
 What `atexit` and `__cxa_atexit` register is kept with the image it was registered for. An image that is closed while the
 program goes on runs its own then (`__cxa_finalize`), and the program's end finds nothing that names code that is gone. What
 it gave `at_quick_exit` and `pthread_atfork` is forgotten with it.

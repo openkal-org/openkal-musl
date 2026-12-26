@@ -2,6 +2,14 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.32.1 changes
+
+**An image ends under a runner of before 0.10.0.** Such a runner is not asked for the end of a program: `main` returns, and
+the runner runs the finalisers. What was written was handed on before the return and again by the last finaliser, and the
+streams stay locked behind the first time. A program with another thread alive, which is when locks are taken, stood still
+at its end. An image of 0.32.0 states that it runs on okrun 0.8.0 and later, and did so with one thread. `examples/image-ends`
+ends a program in each way with a thread alive, and is run under okrun 0.8.5 and 0.9.0 as well.
+
 ## What 0.32.0 changes (openkal 0.27.5, openkal-image 0.10.0)
 
 [This C library in an ok image](images.md) describes what the first four result in.

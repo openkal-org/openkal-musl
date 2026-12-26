@@ -10,9 +10,14 @@
  * What it cannot see it asks to be told: a thread of such a program ends, and the
  * program does.
  *
- * UNDER A LOADER OF BEFORE there is no `oki_exit' and nobody tells: `main' returns,
- * what was registered runs and what was written is handed on here, and the loader
- * then runs the finalisers. */
+ * UNDER A LOADER OF BEFORE there is no `oki_exit' and nobody tells: `main' returns, what
+ * was registered runs here, and the loader then runs the finalisers, of which ours is
+ * the last and hands on what was written. `exit' ends the process itself, without them.
+ *
+ * WHAT WAS WRITTEN IS HANDED ON ONCE. The streams stay locked behind it, for nothing
+ * writes after the end. It was done before `ok_main' returned as well, until 0.32.1, and
+ * the finaliser then waited for a lock of its own: a program with another thread alive
+ * (locks are taken where there is one) stood still at its end under every such loader. */
 #include "../okm.h"
 
 #include <stdlib.h>
@@ -66,6 +71,5 @@ __attribute__((__no_stack_protector__)) int okrt_main(int (*program)(int, char**
 	const int status = program(__okm_argc(), __okm_argv(), __environ);
 	if (oki_exit) oki_exit(status);
 	program_ends();
-	__okm_tell(OKM_DONE);
 	return status;
 }

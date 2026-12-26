@@ -1388,6 +1388,7 @@ jobs:
   #   image-early-constructor the library is up before a program's constructor
   #   image-names             a name beneath a volume, spelled as its environment allows
   #   routing-scratch         mutations, copy offsets, null names and concurrent closes
+  #   image-ends              each way a program ends, with another thread alive, under the runners of before too
   images:
     name: ok images (built once)
     runs-on: ubuntu-24.04
@@ -1450,6 +1451,7 @@ jobs:
             ( cd examples/image-names && mcpp build --target "$arch-openkal" )
             ( cd examples/routing-scratch && mcpp build --release --target "$arch-openkal" )
             ( cd examples/vectors && mcpp build --target "$arch-openkal" )
+            ( cd examples/image-ends && mcpp build --target "$arch-openkal" )
             ( cd bench && mcpp build --release --target "$arch-openkal" )
             cp examples/image-dlopen/plugin/target/"$arch"-openkal/*/bin/libplug.okso "out/$arch/"
             cp examples/image-dlopen/keeper/target/"$arch"-openkal/*/bin/libkeeper.okso "out/$arch/"
@@ -1462,6 +1464,7 @@ jobs:
             cp examples/image-names/target/"$arch"-openkal/*/bin/image-names.oke "out/$arch/"
             cp examples/routing-scratch/target/"$arch"-openkal/*/bin/routing-scratch.oke "out/$arch/"
             cp examples/vectors/target/"$arch"-openkal/*/bin/vectors.oke "out/$arch/"
+            cp examples/image-ends/target/"$arch"-openkal/*/bin/image-ends.oke "out/$arch/"
             cp bench/target/"$arch"-openkal/*/bin/bench.oke "out/$arch/"
             cp bench/src/main.c "out/bench.c"
             cp tests/mtest_protocol.h out/
@@ -1571,6 +1574,35 @@ jobs:
           counted=$(env "${vars[@]}" "$OKRUN" "out/$a/vectors.oke" count "${args[@]}" | tr -d '\r')
           echo "the image counted: $counted"
           test "$counted" = "1000 1000 1000 1000" || { echo "::error::vectors: the image counted $counted"; exit 1; }
+          bash examples/image-ends/check.sh "$OKRUN" "$PWD/out/$a/image-ends.oke"
+
+      # THE RUNNER A MACHINE HAS IS NOT THE NEWEST. These images state that they run on okrun 0.8.0 and later, and a
+      # program of 0.32.0 with another thread alive stood still at its end on every runner of before 0.10.0
+      # (0.32.1). `net' is not among them: which error it is, the implementation in the runner says (openkal-linux
+      # 0.28.9 and its fellows).
+      - name: The same bytes under the runners of before
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          a='${{ matrix.arch }}'
+          case '${{ matrix.host }}' in macos-arm64) system=macos-aarch64 ;; *) system='${{ matrix.host }}' ;; esac
+          python=python3; [ "$RUNNER_OS" = Windows ] && python=python
+          for v in 0.8.5 0.9.0; do
+            at="$RUNNER_TEMP/okrun-$v"; mkdir -p "$at"
+            gh release download "$v" -R openkal-org/openkal-image -p "okrun-$v-$system.zip" -D "$at"
+            "$python" -m zipfile -e "$at/okrun-$v-$system.zip" "$at"
+            before=$(find "$at" -type f \( -path '*/bin/okrun' -o -name okrun.exe \) | head -1)
+            chmod +x "$before"
+            echo "== $("$before" --version)"
+            bash examples/image-ends/check.sh "$before" "$PWD/out/$a/image-ends.oke" before
+            for name in malloc-threads strings image-names routing-scratch; do
+              "$before" "out/$a/$name.oke" < /dev/null | tr -d '\r' > "$name.log" || { cat "$name.log"; echo "::error::$name under okrun $v"; exit 1; }
+              grep -q -- '-- failures: 0 --' "$name.log" || { cat "$name.log"; echo "::error::$name under okrun $v"; exit 1; }
+              echo "ok $name"
+            done
+          done
 
       # A LIBRARY IMAGE WITH THIS C LIBRARY IN IT, USED BY PROGRAMS OF THIS SYSTEM (0.32.0): their
       # threads, their process, the end of the program and of the image (docs/images.md).
