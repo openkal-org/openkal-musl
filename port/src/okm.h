@@ -86,7 +86,10 @@
  * the number getrlimit(RLIMIT_NOFILE) states (SYS_prlimit64), not at half of
  * it. */
 #define OKM_MAX_DESC  OKM_MAX_FD
-#define OKM_MAX_SOCK  128
+/* And a socket for each descriptor (0.32.2), for the same reason: a program
+ * that carries the connections of others was refused at the hundred and
+ * twenty-ninth, with ENFILE. The table is zeros until a slot is used. */
+#define OKM_MAX_SOCK  OKM_MAX_FD
 #define OKM_MAX_PATH  4096
 #define OKM_MAX_DIRS  64
 #define OKM_MAX_PREOPEN 64    /* directories a program is given, which are no more anywhere */

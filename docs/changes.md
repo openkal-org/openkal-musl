@@ -2,6 +2,11 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.32.2 changes
+
+**A program may have as many sockets as descriptors.** The table of sockets had 128 entries beside one of 1024 descriptors: a
+program that carries the connections of others was refused the next one with `ENFILE`. `examples/net` holds it.
+
 ## What 0.32.1 changes
 
 How a program that is an image ends, and what its initialisers are told. `examples/image-ends` and
