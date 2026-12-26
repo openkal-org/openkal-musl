@@ -35,6 +35,7 @@ each_way() {
   ends return    3 main "$object" registered finaliser
   ends exit      3 main "$object" registered ${after[@]+"${after[@]}"}
   ends elsewhere 4 main registered ${after[@]+"${after[@]}"}
+  for i in 1 2 3 4 5 6 7 8; do ends busy 3 main "$object" registered finaliser; done
   ends quick     5 main "registered for a quick end"
   ends at-once   6 main
 }

@@ -1452,6 +1452,7 @@ jobs:
             ( cd examples/routing-scratch && mcpp build --release --target "$arch-openkal" )
             ( cd examples/vectors && mcpp build --target "$arch-openkal" )
             ( cd examples/image-ends && mcpp build --target "$arch-openkal" )
+            ( cd examples/image-initialiser && mcpp build --target "$arch-openkal" )
             ( cd bench && mcpp build --release --target "$arch-openkal" )
             cp examples/image-dlopen/plugin/target/"$arch"-openkal/*/bin/libplug.okso "out/$arch/"
             cp examples/image-dlopen/keeper/target/"$arch"-openkal/*/bin/libkeeper.okso "out/$arch/"
@@ -1465,6 +1466,7 @@ jobs:
             cp examples/routing-scratch/target/"$arch"-openkal/*/bin/routing-scratch.oke "out/$arch/"
             cp examples/vectors/target/"$arch"-openkal/*/bin/vectors.oke "out/$arch/"
             cp examples/image-ends/target/"$arch"-openkal/*/bin/image-ends.oke "out/$arch/"
+            cp examples/image-initialiser/target/"$arch"-openkal/*/bin/image-initialiser.oke "out/$arch/"
             cp bench/target/"$arch"-openkal/*/bin/bench.oke "out/$arch/"
             cp bench/src/main.c "out/bench.c"
             cp tests/mtest_protocol.h out/
@@ -1574,13 +1576,15 @@ jobs:
           counted=$(env "${vars[@]}" "$OKRUN" "out/$a/vectors.oke" count "${args[@]}" | tr -d '\r')
           echo "the image counted: $counted"
           test "$counted" = "1000 1000 1000 1000" || { echo "::error::vectors: the image counted $counted"; exit 1; }
-          # THE END OF A PROGRAM (0.32.1), each way, with a thread alive, as it is and from a snapshot.
+          # THE END OF A PROGRAM (0.32.1), each way, with a thread alive, as it is and from a snapshot; and what an
+          # initialiser is told of the start.
           bash examples/image-ends/check.sh "$OKRUN" "$PWD/out/$a/image-ends.oke"
+          bash examples/image-initialiser/check.sh "$OKRUN" "$PWD/out/$a/image-initialiser.oke"
 
       # THE RUNNER A MACHINE HAS IS NOT THE NEWEST. These images state that they run on okrun 0.8.0 and later, and a
       # program of 0.32.0 with another thread alive stood still at its end on every runner of before 0.10.0
-      # (0.32.1). `net' is not among them: which error it is, the implementation in the runner says (openkal-linux
-      # 0.28.9 and its fellows).
+      # (0.32.1). `net' and `image-names' are not among them: which error it is, and what a link of the system is, the
+      # implementation in the runner says (openkal-linux 0.28.9 and its fellows).
       - name: The same bytes under the runners of before
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1596,9 +1600,9 @@ jobs:
             "$python" -m zipfile -e "$at/okrun-$v-$system.zip" "$at"
             before=$(find "$at" -type f \( -path '*/bin/okrun' -o -name okrun.exe \) | head -1)
             chmod +x "$before"
-            echo "== $("$before" --version)"
+            echo "== okrun $v"
             bash examples/image-ends/check.sh "$before" "$PWD/out/$a/image-ends.oke" before
-            for name in malloc-threads strings image-names routing-scratch; do
+            for name in malloc-threads strings routing-scratch; do
               "$before" "out/$a/$name.oke" < /dev/null | tr -d '\r' > "$name.log" || { cat "$name.log"; echo "::error::$name under okrun $v"; exit 1; }
               grep -q -- '-- failures: 0 --' "$name.log" || { cat "$name.log"; echo "::error::$name under okrun $v"; exit 1; }
               echo "ok $name"

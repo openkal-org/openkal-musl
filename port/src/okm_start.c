@@ -449,10 +449,10 @@ hidden void __okm_threads_leave(void);      /* okm_thread.c */
  * its record where it ends (okm_adopt.c, `__pthread_exit'). */
 void __okm_contexts(enum okm_event what)
 {
-	if (what == OKM_STARTS || what == OKM_SEALED) {
 #if OKM_IMAGE
-		__okm_ask_to_be_told();
+	if (what == OKM_STARTS) __okm_ask_to_be_told();
 #endif
+	if (what == OKM_STARTS || what == OKM_SEALED) {
 		__init_tls(0);
 	} else if (what == OKM_RESUMED) {
 		__okm_rebind_context((kal_uintptr)__okrun_snapshot.context);

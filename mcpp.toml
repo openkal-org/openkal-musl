@@ -470,6 +470,9 @@ sources = [
   # run, a named value is a question for the start, which the runner making the
   # snapshot refuses (port/src/okm.h).
   "!musl/src/env/getenv.c",
+  # Replaced in port/src/okm_thread.c (0.32.1), for the same reason: the context the
+  # initialisers run on has a number of no start.
+  "!musl/src/linux/gettid.c",
   "!musl/src/thread/__set_thread_area.c",
   "!musl/src/thread/clone.c",
   # Replaced in port/src/okm_thread.c: musl leaves for a 256-byte shared stack

@@ -131,6 +131,15 @@ int __okm_new_tid(void)
 	return now;
 }
 
+/* musl's (src/linux/gettid.c) answers from the descriptor. The context a snapshot's initialisers
+ * run on is none of the starts that use it, so there it is a question for the start, as `getpid'
+ * is (0.32.1). */
+pid_t gettid(void)
+{
+	if (okm_sealing()) (void)__syscall(SYS_getpid);
+	return __pthread_self()->tid;
+}
+
 /* WHERE THE IMAGE THIS LIBRARY IS IN IS CLOSED (0.32.0), every context it started has
  * returned from it, for each held it, and this is none of them (openkal-image,
  * docs/images.md): the last is waited for, so that a plugin that starts threads

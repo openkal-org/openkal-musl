@@ -1,9 +1,10 @@
 /* WHAT RUNS WHEN A PROGRAM ENDS, IN WHICH ORDER, AND THAT IT ENDS (0.32.1).
  *
- *     image-ends return|exit|elsewhere|quick|at-once
+ *     image-ends return|exit|elsewhere|busy|quick|at-once
  *
  * A thread is alive all the time and waits: with one, this library takes its locks, and what is locked twice at the
- * end stands still. Nothing here is flushed: every line that is seen was handed on by the end itself. */
+ * end stands still. `busy': four more allocate and write as long as the program lasts, so memory that is given back
+ * beneath them is a fault. Nothing here is flushed: every line that is seen was handed on by the end itself. */
 #include <pthread.h>
 #include <semaphore.h>
 #include <stdio.h>
@@ -22,6 +23,19 @@ static void* waits(void* unused)
 }
 
 static void* ends_it(void* status) { exit(*(int*)status); }
+
+static void* allocates(void* begun)
+{
+	char* kept[64] = { 0 };
+	for (unsigned i = 0;; i++) {
+		char** const at = &kept[i % 64];
+		const size_t size = 100 + i % 5000;
+		free(*at);
+		if ((*at = malloc(size))) memset(*at, (int)i, size);
+		if (i == 1000) sem_post(begun);
+	}
+	return 0;
+}
 
 /* The streams serve what runs at the end as they serve the program: one more file is opened and closed, which
  * takes the lock of the list of them. */
@@ -56,8 +70,10 @@ int main(int argc, char** argv)
 	sem_wait(&there);
 
 	__cxa_thread_atexit_impl(an_object_of, "an object of the first thread", &__dso_handle);
+	if (!strcmp(how, "busy"))
+		for (int i = 0; i < 4; i++) { if (pthread_create(&other, 0, allocates, &there)) return 9; sem_wait(&there); }
 	printf("main\n");
-	if (!strcmp(how, "return")) return 3;
+	if (!strcmp(how, "return") || !strcmp(how, "busy")) return 3;
 	if (!strcmp(how, "exit")) exit(3);
 	if (!strcmp(how, "elsewhere")) {      /* by a thread, while the first waits for it */
 		if (pthread_create(&other, 0, ends_it, &status)) return 9;

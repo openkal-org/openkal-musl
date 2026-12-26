@@ -2939,7 +2939,9 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 		return e == kal_ok ? 0 : -okm_errno(e);
 	}
 #endif
-	case SYS_gettid:      return (syscall_arg_t)OKM_CONTEXT_ID();
+	case SYS_gettid:
+		if (okm_sealing()) (void)okm_self_pid();
+		return (syscall_arg_t)OKM_CONTEXT_ID();
 	case SYS_getpid:      return (syscall_arg_t)okm_self_pid();
 
 	/* THE SAME DEFECT `getpgrp' HAD, IN THE SAME FAMILY, MISSED ONCE.

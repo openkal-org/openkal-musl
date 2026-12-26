@@ -347,6 +347,17 @@ void okm_fd_release(int fd)
 	desc_release(d);
 }
 
+/* WHILE A SNAPSHOT'S INITIALISERS RUN there is no stream in the table, no directory and no
+ * current one (`__okm_descriptors'): each start has its own. An initialiser that asks for one
+ * asks the environment here, which refuses it, and no snapshot is made of the image
+ * (openkal-image, docs/snapshot.md). Until 0.32.1 it was answered from the empty table --- no
+ * file was there, the current directory was `/', what was written was lost --- and every start
+ * but the first had those answers. */
+static __attribute__((__cold__, __noinline__)) void ask_for_a_stream(void) { (void)kal_stdout(); }
+static __attribute__((__cold__, __noinline__)) void ask_for_a_directory(void) { (void)okm_fs_preopen_count(); }
+static inline void needs_a_stream(void)    { if (__builtin_expect(okm_sealing(), 0)) ask_for_a_stream(); }
+static inline void needs_a_directory(void) { if (__builtin_expect(okm_sealing(), 0)) ask_for_a_directory(); }
+
 struct okm_desc* okm_desc_of(int fd)
 {
 	OKM_USES(descriptors);
@@ -355,7 +366,7 @@ struct okm_desc* okm_desc_of(int fd)
 	 * is closing at this moment is one POSIX leaves the program to have
 	 * arranged not to use. */
 	const int d = __atomic_load_n(&g_fd[fd].desc, __ATOMIC_RELAXED);
-	if (d < 0) return 0;
+	if (d < 0) { needs_a_stream(); return 0; }
 	return &g_desc[d];
 }
 
@@ -378,7 +389,7 @@ int okm_fd_bind(int fd, int kind, kal_uintptr stream,
 
 int okm_fd_dup(int fd, int newfd, int cloexec)
 {
-	if (fd < 0 || fd >= OKM_MAX_FD || g_fd[fd].desc < 0) return -EBADF;
+	if (!okm_desc_of(fd)) return -EBADF;
 	if (newfd < 0) {
 		newfd = okm_fd_alloc(0);
 		if (newfd < 0) return newfd;
@@ -394,14 +405,14 @@ int okm_fd_dup(int fd, int newfd, int cloexec)
 
 int okm_fd_cloexec(int fd, int on)
 {
-	if (fd < 0 || fd >= OKM_MAX_FD || g_fd[fd].desc < 0) return -EBADF;
+	if (!okm_desc_of(fd)) return -EBADF;
 	g_fd[fd].cloexec = on ? 1 : 0;
 	return 0;
 }
 
 int okm_fd_get_cloexec(int fd)
 {
-	if (fd < 0 || fd >= OKM_MAX_FD || g_fd[fd].desc < 0) return -EBADF;
+	if (!okm_desc_of(fd)) return -EBADF;
 	return g_fd[fd].cloexec;
 }
 
@@ -434,6 +445,7 @@ static int g_cwd_follows;
 const char* okm_cwd_path(char* now)
 {
 	OKM_USES(descriptors);
+	needs_a_directory();
 	if (!g_cwd_follows) return g_cwd;
 	struct kal_dir d;
 	kal_uintptr n = 0;
@@ -457,7 +469,7 @@ long okm_cwd_report(char* out, size_t cap)
 	return (long)n;
 }
 
-int okm_preopen_count(void) { OKM_USES(descriptors); return g_npre; }
+int okm_preopen_count(void) { OKM_USES(descriptors); needs_a_directory(); return g_npre; }
 int okm_locks_are_asked(void)
 {
 	if (okm_fs_props(okm_cwd_dir) & KAL_FS_PROP_LOCK_ASK) return 1;
@@ -579,7 +591,7 @@ static void streams_and_directories(void)
 }
 
 /* THE TABLE'S MEMORY, AND WHAT THE ENVIRONMENT SUPPLIES --- the three streams and the
- * directories, which a snapshot's initialisers do not ask for (okm_start.c). The banner
+ * directories, which a snapshot's initialisers are not given (`needs_a_stream'). The banner
  * asks for a named value, and precedes `main', because the question it answers --- which
  * version is this --- is asked by a reader of the program's output, who cannot be sure
  * the variable took effect if the only evidence is a report that may never be produced.
@@ -825,6 +837,7 @@ static __attribute__((__noinline__)) int beneath_followed(const char* abs, struc
 int okm_resolve(int dirfd, const char* path, struct okm_at* at, int empty_ok)
 {
 	OKM_USES(descriptors);
+	needs_a_directory();
 	if (!path) return -EFAULT;
 	if (!*path && !empty_ok) return -ENOENT;
 

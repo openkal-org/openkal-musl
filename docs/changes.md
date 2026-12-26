@@ -4,18 +4,23 @@ Newest first, as the README kept them before it was shortened; the README states
 
 ## What 0.32.1 changes
 
-How a program that is an image ends. `examples/image-ends` ends one in each way with a thread alive, as it is and from a
-snapshot, under the runner of this release and under okrun 0.8.5 and 0.9.0.
+How a program that is an image ends, and what its initialisers are told. `examples/image-ends` and
+`examples/image-initialiser` hold both, under the runner of this release and under okrun 0.8.5 and 0.9.0.
 
 - **It ends under a runner of before 0.10.0.** Such a runner is not asked for the end of a program: `main` returns, and the
   runner runs the finalisers. What was written was handed on before the return and again by the last finaliser, and the streams
   stay locked behind the first time. A program with another thread alive, which is when locks are taken, stood still at its
   end. An image of 0.32.0 states that it runs on okrun 0.8.0 and later, and did so with one thread.
 - **It ends as a program where it began from a snapshot.** The loader is asked to tell of the end as the library begins, and a
-  program that begins from a snapshot, which is every start but the first, had asked the loader of the process that made it.
-  Its finalisers ran before what `atexit` and the C++ run-time had registered, the thread-local objects of the first thread were
-  not destroyed, and the library took itself for one that is closed while the program goes on: it gave the memory back beneath
-  the threads that were alive.
+  program that begins from a snapshot, which is every start but the first, had asked the loader of the process that made it. It
+  asks as it is entered. Its finalisers ran before what `atexit` and the C++ run-time had registered, the thread-local objects
+  of the first thread were not destroyed, and the library took itself for one that is closed while the program goes on: it gave
+  the memory back beneath the threads that were alive, which ended a program whose threads allocated with a fault.
+- **An initialiser is told of its own start** (since 0.27.0). What an initialiser asked of a start --- a file, the current
+  directory, a stream, the process's number --- was answered from this library's tables, which are empty while a snapshot is
+  made. Every start but the first had those answers: no file was there, the directory was `/`, a line written was lost. It is
+  asked of the environment, which refuses it, and no snapshot is made of such a program. `environ` and
+  `program_invocation_name` are variables, whose reading cannot be seen: an initialiser reads a named value by `getenv`.
 
 ## What 0.32.0 changes (openkal 0.27.5, openkal-image 0.10.0)
 
