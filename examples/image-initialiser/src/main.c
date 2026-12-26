@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -42,6 +43,8 @@ static void answer(char* to, size_t n)
 	else if (is("duplicate"))   { const int d = dup(1); snprintf(to, n, "%d", d >= 0); if (d >= 0) close(d); }
 	else if (is("process"))     snprintf(to, n, "%d", (int)getpid());
 	else if (is("thread"))      snprintf(to, n, "%d", (int)gettid());
+	/* What the C++ run-time asks at every static object of a function, and keeps no answer of. */
+	else if (is("guard"))       snprintf(to, n, "%s", syscall(SYS_gettid) > 0 ? "a thread" : "none");
 	else if (is("clock"))       snprintf(to, n, "%d", time(0) > 1700000000);
 	else if (is("value"))       snprintf(to, n, "%s", getenv("OKM_ASKED") ? getenv("OKM_ASKED") : "none");
 	else snprintf(to, n, "nothing asked");

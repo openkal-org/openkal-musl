@@ -22,6 +22,7 @@ told() {   # told <what> <made|refused>: whether a program that asks for it has 
 rm -f out.txt; touch out.txt
 for what in file stat directory current whole terminal stream duplicate process thread clock line; do told $what refused; done
 OKM_ASKED="a named value" told value made
+told guard made
 told nothing made
 [ $failed = 0 ] && echo "-- failures: 0 --"
 exit $failed
