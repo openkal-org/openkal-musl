@@ -47,5 +47,4 @@ image holds, its beginning and end, threads and processes that are another progr
 
 ## License
 
-The port is Apache-2.0. The vendored musl sources under `musl/` are MIT, and `musl/COPYRIGHT` is
-unchanged.
+The port is Apache-2.0. The vendored musl sources under `musl/` are MIT; `musl/COPYRIGHT` is unchanged.
