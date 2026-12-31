@@ -2588,7 +2588,15 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 	 * so the fallback --- which this port could not serve anyway, having no
 	 * `/proc' --- is never reached. */
 #ifdef SYS_fchmod
-	case SYS_fchmod: return -ENOSYS;
+	/* An open file has no name to hand `kal_fs_set_executable_at', so only what changes
+	 * nothing is granted: the mode `fstat' reports. `std::filesystem::copy_file' gives a
+	 * file it overwrites the mode of its source. */
+	case SYS_fchmod: {
+		struct kstat st;
+		const syscall_arg_t r = do_fstat((int)a1, &st);
+		if (r) return r;
+		return ((unsigned)a2 & 07777u) == (st.st_mode & 07777u) ? 0 : -ENOSYS;
+	}
 #endif
 #ifdef SYS_chmod
 	case SYS_chmod: return do_chmod(AT_FDCWD, (const char*)a1, (mode_t)a2);

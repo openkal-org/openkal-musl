@@ -1152,18 +1152,53 @@ int main(int argc, char** argv)
 		}
 
 		/* fchmod has no name to work with: this port keeps none for an open
-		 * file (only a directory's is remembered, for resolving a name that
-		 * ascends out of it), so it is ENOSYS unconditionally. */
+		 * file, so it grants what changes nothing --- the mode `fstat' reports
+		 * --- and refuses the rest. */
 		FILE* g = fopen("fchmod-probe.tmp", "w");
 		if (g) {
+			struct stat st;
+			check(fstat(fileno(g), &st) == 0 && (st.st_mode & 07777) == 0644,
+			      "fstat of an open file says the mode a file is made with");
+			check(fchmod(fileno(g), 0644) == 0 && fchmod(fileno(g), st.st_mode) == 0,
+			      "fchmod to the mode fstat says succeeds");
 			errno = 0;
 			const int fe = fchmod(fileno(g), 0755);
 			check(fe == -1 && errno == ENOSYS,
 			      "fchmod has no name to hand kal_fs_set_executable_at, and says so");
+			errno = 0;
+			check(fchmod(fileno(g), 0600) == -1 && errno == ENOSYS,
+			      "fchmod to a mode that cannot be held is refused");
 			fclose(g);
+			errno = 0;
+			check(fchmod(987, 0644) == -1 && errno == EBADF, "fchmod of no descriptor is EBADF");
 			unlink("fchmod-probe.tmp");
 		} else {
 			check(0, "a file exists for the fchmod probe");
+		}
+
+		/* What `std::filesystem::copy_file' with `overwrite_existing' does (libc++,
+		 * operations.cpp): the destination is opened as it is, given the mode of
+		 * the source, emptied and written. */
+		{
+			const int src = open("copy-from.tmp", O_WRONLY | O_CREAT | O_TRUNC, 0666);
+			const int old = open("copy-to.tmp", O_WRONLY | O_CREAT | O_TRUNC, 0666);
+			int ok = src >= 0 && old >= 0 && write(src, "new", 3) == 3 && write(old, "older", 5) == 5
+			         && close(src) == 0 && close(old) == 0;
+			struct stat from, to, opened;
+			const int in = open("copy-from.tmp", O_RDONLY | O_NONBLOCK);
+			ok = ok && in >= 0 && fstat(in, &from) == 0 && stat("copy-to.tmp", &to) == 0
+			     && !(from.st_dev == to.st_dev && from.st_ino == to.st_ino && from.st_ino != 0);
+			const int out = open("copy-to.tmp", O_WRONLY, from.st_mode);
+			ok = ok && out >= 0 && fstat(out, &opened) == 0;
+			errno = 0;
+			const int kept = ok ? fchmod(out, from.st_mode) : -1;
+			char text[8] = "";
+			ok = ok && kept == 0 && ftruncate(out, 0) == 0 && read(in, text, sizeof text) == 3
+			     && write(out, text, 3) == 3 && close(out) == 0 && close(in) == 0
+			     && stat("copy-to.tmp", &to) == 0 && to.st_size == 3 && (to.st_mode & 07777) == 0644;
+			check(ok, "a file is copied over one that is there, as std::filesystem::copy_file does it");
+			unlink("copy-from.tmp");
+			unlink("copy-to.tmp");
 		}
 
 		/* The rows a program here cannot make: a node its owner may not write is

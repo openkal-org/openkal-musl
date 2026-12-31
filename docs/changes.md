@@ -21,6 +21,8 @@ What busybox, xz, make, Tcl and libpcre2 asked of a system and were refused.
   `chmod` grants `755`, `644`, `+x`, `a+x` and `go-w`, and refuses `600`, `700`, `u+x` and `a+w`.
 - **`umask` answers 022**, the mask under which a file made has the mode said; a mask a program sets is not held, and a
   file cannot be made private. It answered -1, and `chmod +x` of busybox added nothing.
+- **`fchmod` grants the mode `fstat` says** and refuses any other. It refused every mode, so `std::filesystem::copy_file`
+  over a file that was there failed.
 - **Memory that would run is refused.** `mmap` of anonymous memory with `PROT_EXEC`, and `mprotect` to it, report `EACCES`;
   the first was given, so a compiler at run time ran into it.
 - **`posix_spawn` accepts `POSIX_SPAWN_USEVFORK` and `POSIX_SPAWN_RESETIDS`.** The first reported `ENOSYS`.
