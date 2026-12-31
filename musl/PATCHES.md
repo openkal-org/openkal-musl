@@ -565,7 +565,7 @@ entries, which cut a larger start short without a word.
 `_BSD_SOURCE`/`_GNU_SOURCE`. From descriptor three it is a start that conveys no
 grant list (`port/src/okm_spawn.c`); any other `lowfd` is `ENOSYS`.
 
-**A signal aimed at this program performs its default action, and `abort` works
+**A signal aimed at this program performs its action, and `abort` works
 because of it.** `SYS_tkill` and `SYS_tgkill` had no case, so musl's `raise`
 answered `ENOSYS` and `abort` --- which raises, uninstalls, raises again and then
 reaches the line its own comment calls unreachable --- ended in `a_crash()`. On
@@ -574,7 +574,8 @@ Measured on the host kernel 2026-08-28: a program whose entire body is `hlt`
 exits 139 with a core dumped. Every uncaught exception, `assert`,
 `std::terminate` and `__stack_chk_fail` over this port therefore reported a
 segmentation fault. They now reach `kal_abort`, which raises the signal on
-openkal-linux and ends with a distinguished status on the other two.
+openkal-linux and ends with a distinguished status on the other two. Since
+0.33.0 the action is the handler where one is installed (port/src/okm_signal.c).
 
 Three numbers are musl's own and must never terminate anything:
 `pthread_impl.h` reserves 32, 33 and 34 for the timer thread, cancellation and
@@ -870,12 +871,13 @@ name). Each is read as `intptr_t`, the width of what was passed, and widened.
 
 ## What a thread and an image have, and where they end (0.32.0)
 
-### `src/internal/pthread_impl.h`, five fields
+### `src/internal/pthread_impl.h`, seven fields
 
-`okm_memory`, `okm_objects`, `okm_storage`, `okm_image` and `okm_context`, before the fields whose position is an interface: the memory of a
+`okm_memory`, `okm_objects`, `okm_storage`, `okm_image`, `okm_context`, `okm_blocked` and `okm_pending`, before the fields whose position is an interface: the memory of a
 descriptor this port gave a context musl did not start (`port/src/okm_adopt.c`), the thread-local objects and variables of a
 thread of an ok image (`port/src/image/okm_thread_local.c`), the image whose function the thread runs, which it holds, and the
-port's record of its context (`port/src/okm_thread.c`). The header declares the port's functions that musl's sources call.
+port's record of its context (`port/src/okm_thread.c`), and since 0.33.0 the thread's signal mask and what is pending
+for it (`port/src/okm_signal.c`). The header declares the port's functions that musl's sources call.
 
 ### `src/thread/pthread_create.c`
 
@@ -900,7 +902,7 @@ port's record of its context (`port/src/okm_thread.c`). The header declares the 
 What is done as a thread ends, and before the second one begins, is the same for a context musl did not start, so it is in one
 place (`port/src/okm_parts.c`). The placeholders for stdio's and the keys' names, which only that block used, went with it. The
 block also unblocked the signals musl's own threads send each other and registered the memory barrier of one kernel: this port
-sends no signal, and the registration is a call it refuses.
+sends none of those signals, and the registration is a call it refuses.
 
 ### `src/thread/pthread_join.c`, one line
 

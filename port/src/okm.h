@@ -352,6 +352,42 @@ int okm_chdir(int dirfd, const char* path);
  * reconstruct a namespace. */
 int okm_errno(int kal_error_value);
 
+/* --- signals, in okm_signal.c ----------------------------------------------- */
+
+/* The longest step of a wait while something can arrive during it. */
+#define OKM_STEP_NS (50 * 1000000ull)
+
+/* Nonzero once something may have to be delivered. */
+extern volatile int __okm_sig_live;
+
+long __okm_sig_action   (int sig, const void* act, void* old, size_t masksize);
+long __okm_sig_procmask (int how, const void* set, void* old, size_t size);
+long __okm_sig_pending  (void* set, size_t size);
+long __okm_sig_suspend  (const void* mask, size_t size);
+long __okm_sig_send     (int sig, int tid, int code);
+int  __okm_sig_deliver  (void);
+void __okm_sig_look     (void);
+void __okm_sig_arrived  (void);
+int  __okm_sig_due      (void);
+void __okm_net_forked   (void);   /* in okm_net.c */
+void __okm_sig_broken_pipe(void);
+int  __okm_sig_waits    (void);
+int  __okm_sig_interrupts(int restartable);
+void __okm_sig_nap      (kal_u64 ns);
+int  __okm_sig_chld_handled(void);
+int  __okm_sig_chld_wanted (void);
+int  __okm_sig_reaps    (void);
+void __okm_sig_child_ended(int pid, int status);
+void __okm_sig_forked   (void);
+int  __okm_sig_stand_for(void);
+int  __okm_sig_passes_on(void);
+void __okm_sig_ended_as (int sig);
+
+/* The children, in okm_syscall.c: those that have ended are noticed, and a wait upon the
+ * only one still running where there is one (nonzero). */
+void __okm_children_notice(void);
+int  __okm_child_nap(kal_u64 ns);
+
 /* The other direction of the same kind: a program's open(2) flags said in
  * openkal's vocabulary. Two callers reach it, `open' and the file action a
  * spawn may carry, and the table is written once. */
@@ -423,6 +459,10 @@ long okm_take_ahead(struct okm_desc* d, kal_uintptr stream, void* buf, unsigned 
 #define OKM_NOW_NS ((kal_u64)1)
 long okm_timed_read (kal_uintptr stream, void* buf, unsigned long len, kal_u64 ns);
 long okm_timed_write(kal_uintptr stream, const void* buf, unsigned long len, kal_u64 ns);
+/* A transfer that waits while something can arrive during it (`__okm_sig_waits'): in steps,
+ * ending with -EINTR where a handler ran. `bound' is the caller's own, zero for none. */
+long okm_waited_read (kal_uintptr stream, void* buf, unsigned long len, kal_u64 bound);
+long okm_waited_write(kal_uintptr stream, const void* buf, unsigned long len, kal_u64 bound);
 
 /* Whether the environment beneath can bound an operation at all. `O_NONBLOCK'
  * is refused where it cannot, rather than accepted and ignored. */

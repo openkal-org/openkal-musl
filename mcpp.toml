@@ -124,8 +124,9 @@ inotify_add_watch = { form = "link", note = "as timerfd_create" }
 inotify_rm_watch  = { form = "link", note = "as timerfd_create" }
 
 # Reported to the caller, which can read the value and act on it.
-mprotect  = { form = "enosys", note = "openkal has no operation upon a mapping's protection; musl asks for a guard page and proceeds without one when told this" }
-sigaction = { form = "enosys", note = "a disposition other than the one already in effect; openkal has no asynchronous delivery, and a handler that was accepted and could never run would be silently wrong" }
+mprotect  = { form = "enosys", note = "openkal has no operation upon a mapping's protection; musl asks for a guard page and proceeds without one when told this. With PROT_EXEC it is EACCES" }
+sigaction = { form = "enosys", note = "a handler or SIG_IGN for a signal that happens to the program (SIGSEGV and its like, SIGQUIT, the stops, SIGWINCH), and for SIGINT, SIGTERM and SIGHUP where openkal reports no requests; openkal delivers no signal" }
+alarm     = { form = "accepted-no-effect", note = "no timer raises SIGALRM: openkal interrupts nothing" }
 chmod     = { form = "enosys", note = "a request whose read or write bits differ from what stat already reports; a capability-oriented environment has no principal for a permission to name" }
 fchmodat  = { form = "enosys", note = "as chmod" }
 chown     = { form = "enosys", note = "a capability-oriented environment has no principal for an owner to name" }

@@ -76,7 +76,8 @@ no variable changes because of it.
 |---|---|
 | a relative name, `getcwd` | those of the directory the program works in at that moment, until the image calls `chdir`; that moves the image alone, and the program neither follows nor is followed any more |
 | `getenv` | the variables the program had when the image was opened; a later `setenv` of either side is not seen by the other |
-| a write to a pipe nobody reads | `EPIPE`, and no signal |
+| a write to a pipe nobody reads | `EPIPE`, and no signal unless the image installed a handler for `SIGPIPE` |
+| requests to end | the runner's: an image that installs a handler for `SIGINT`, `SIGTERM` or `SIGHUP` is told of them by it. A copy an image makes with `fork` is told of none under okrun 0.10.5 |
 | `exit` | the program's own exit, with its functions and the images' |
 | `errno` | the image's: a function reports an error by what it returns |
 | descriptors, `FILE*` | the image's: a number or a pointer of one side means nothing to the other |

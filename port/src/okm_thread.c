@@ -222,6 +222,8 @@ int __clone(int (*fn)(void*), void* stack, int flags, void* arg, ...)
 #endif
 	t->image = p->okm_image;
 	p->okm_context = t;
+	/* A new thread has the mask of the one that makes it. */
+	p->okm_blocked = __pthread_self()->okm_blocked;
 	if (okm_task_start_sized(entry, t, p->stack_size, &t->task) != kal_ok) {
 		okm_kal_free(t, sizeof *t, _Alignof(struct okm_thread));
 		return -EAGAIN;
@@ -331,6 +333,27 @@ int pthread_getattr_np(pthread_t t, pthread_attr_t* a)
 
 /* --- the suspension primitive ------------------------------------------------ */
 
+/* A wait during which something can arrive. A handler that ran is answered as a wake with
+ * nothing to show for it, which every caller of this operation expects: it looks again, and
+ * waits on. So no wait here reports EINTR. */
+static syscall_arg_t wait_in_steps(const int* addr, kal_u32 val, kal_u64 ns)
+{
+	const kal_u64 end = ns ? kal_time_monotonic() + ns : 0;
+	for (;;) {
+		kal_u64 step = OKM_STEP_NS;
+		if (ns) {
+			const kal_u64 now = kal_time_monotonic();
+			if (now >= end) return -ETIMEDOUT;
+			if (end - now < step) step = end - now;
+		}
+		const int e = okm_task_wait((const kal_u32*)addr, val, step);
+		if (e == kal_ok) return 0;
+		if (e != kal_err_again) return -okm_errno(e);
+		__okm_sig_look();
+		if (__okm_sig_deliver()) return 0;
+	}
+}
+
 syscall_arg_t __okm_futex(const int* addr, int op, int val, const struct timespec* t)
 {
 	op &= ~(FUTEX_PRIVATE | 256 /* FUTEX_CLOCK_REALTIME */);
@@ -340,6 +363,7 @@ syscall_arg_t __okm_futex(const int* addr, int op, int val, const struct timespe
 			? (kal_u64)t->tv_sec * 1000000000u + (kal_u64)t->tv_nsec
 			: 0;
 		okm_stat_add(OKM_STAT_FUTEX_WAITS, 1);
+		if (__okm_sig_waits()) return wait_in_steps(addr, (kal_u32)val, ns);
 		const int e = okm_task_wait((const kal_u32*)addr, (kal_u32)val, ns);
 		if (e == kal_ok) return 0;
 		if (e == kal_err_again) return -ETIMEDOUT;

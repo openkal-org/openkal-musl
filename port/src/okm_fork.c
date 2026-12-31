@@ -172,6 +172,8 @@ syscall_arg_t __okm_fork(void)
 		 * records what keeping them would cost. */
 		__okm_forget_children();
 		__okm_threads_forget();
+		__okm_sig_forked();
+		__okm_net_forked();
 		/* AND THE COPY NAMES ITSELF. Read from this file's own global, which
 		 * the copy carries because it was written before the copy was taken;
 		 * `__okm_forget_children' above cleared the TABLE and not this. */

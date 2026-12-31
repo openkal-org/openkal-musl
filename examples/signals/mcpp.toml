@@ -1,0 +1,36 @@
+[package]
+name    = "signals"
+version = "0.1.0"
+
+[dependencies]
+openkal-musl = { path = "../.." }
+
+[targets.signals]
+kind = "bin"
+main = "src/main.c"
+
+# What a program above this package must say, and why it is one line.
+#
+# The build tool decides whether to embed a C++ runtime into the program, and
+# on one of the three systems its answer is to embed one and to run that
+# runtime's initialiser first --- before anything else in the image, including
+# the entry point. A program above this package carries no other runtime: the C
+# library has not started at that moment, and the embedded initialiser reaches
+# it through a guarded static and a mutex and finds nothing there.
+#
+# `host-coupled' says that the build tool embeds nothing. The system's own C++
+# runtime is named instead, and its initialisers run inside it, on the
+# facilities it was built against rather than on this library's.
+#
+# The decision belongs to the program because the build tool reads it from the
+# program: a dependency that declared it would be declaring it for itself.
+[build]
+cxx_runtime = "host-coupled"
+
+# The image form: the platform states everything an image needs but its C
+# library, which is this package, here by path. A C program has no C++
+# run-time, and this package's own feature `image-builtins' is the compiler's
+# run-time (mcpp 2026.10.27.1+ builds an ok image through openkal-platform).
+[target.'cfg(os = "openkal")'.layers]
+compiler-runtime = false
+"c++-abi"        = false

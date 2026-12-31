@@ -64,6 +64,9 @@ struct pthread {
 	void *okm_storage;
 	void *okm_image;
 	void *okm_context;
+	/* The port's signal mask and what is pending for this thread (port/src/okm_signal.c). */
+	unsigned long long okm_blocked __attribute__((__aligned__(8)));
+	unsigned long long okm_pending __attribute__((__aligned__(8)));
 
 	/* Part 3 -- the positions of these fields relative to
 	 * the end of the structure is external and internal ABI. */
