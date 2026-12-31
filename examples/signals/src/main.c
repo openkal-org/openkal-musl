@@ -556,7 +556,7 @@ static void modes(void)
 {
 	umask(0777);
 	const mode_t was = umask(022);
-	if (OURS) check(was == 0 && umask(0) == 0, "the mask is 0 and stays 0");
+	if (OURS) check(was == 022 && umask(0) == 022, "the mask is 022, and another is not held");
 	else check(was == 0777, "umask answers the mask");
 
 	const char* name = "signals-executable";

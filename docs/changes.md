@@ -15,8 +15,12 @@ What busybox, xz, make, Tcl and libpcre2 asked of a system and were refused.
   handler. `sh -c 'sleep 1 & wait'` of busybox did not end.
 - **The mask is kept.** `sigprocmask`, `sigpending`, `sigwait` and its family answer, a blocked signal waits until it is
   unblocked, and `sigsetjmp` saves the mask.
-- **`umask` answers 0**, which is what it is: openkal creates files without a mode. It answered -1, and `chmod +x` of
-  busybox added nothing.
+- **The modes are the conventional ones.** A file is `0644`, `0755` where it may be started, `0444` or `0555` where it may
+  not be written, and a directory `0755` or `0555`, where they were `0666` and `0777`: openkal knows nothing of what others
+  may do, and a mode that says everybody may write was refused by programs that check, and could not be set again.
+  `chmod` grants `755`, `644`, `+x`, `a+x` and `go-w`, and refuses `600`, `700`, `u+x` and `a+w`.
+- **`umask` answers 022**, the mask under which a file made has the mode said; a mask a program sets is not held, and a
+  file cannot be made private. It answered -1, and `chmod +x` of busybox added nothing.
 - **Memory that would run is refused.** `mmap` of anonymous memory with `PROT_EXEC`, and `mprotect` to it, report `EACCES`;
   the first was given, so a compiler at run time ran into it.
 - **`posix_spawn` accepts `POSIX_SPAWN_USEVFORK` and `POSIX_SPAWN_RESETIDS`.** The first reported `ENOSYS`.

@@ -486,8 +486,11 @@ static void fill_kstat(const struct kal_node_info* in, struct kstat* out)
 	case kal_node_link:      mode = S_IFLNK; break;
 	default:                 mode = S_IFCHR; break;
 	}
+	/* Read for every class, and write for the owner alone: what others may do is not
+	 * known to openkal, and the conventional mode is the one a program that checks
+	 * for it, or sets it, expects (0644, 0755, 0444, 0555; 0.32.4). */
 	mode |= 0444u;
-	if (in->writable) mode |= 0222u;
+	if (in->writable) mode |= 0200u;
 	/* A directory is always reported traversable: openkal answers
 	 * KAL_INFO_EXECUTABLE for a file only (fs.h, version 0.13), and a directory
 	 * a program can list at all has always been reported as one it can enter.
@@ -500,7 +503,7 @@ static void fill_kstat(const struct kal_node_info* in, struct kstat* out)
 	 * `access(X_OK)' below reads the same absence as "yes", as it did before:
 	 * a program that asks before starting a name still attempts the start,
 	 * and the start reports the reason. The two readings of an unanswered
-	 * position differ, and README.md states both. */
+	 * position differ, and docs/design.md states both. */
 	if (in->kind == kal_node_directory) mode |= 0111u;
 	else if ((in->present & KAL_INFO_EXECUTABLE) && in->executable) mode |= 0111u;
 	out->st_mode = mode;
@@ -680,10 +683,9 @@ static syscall_arg_t do_fstatat(int dirfd, const char* path, struct kstat* st, i
  * class of caller at once (fs.h states why it is one property and not a
  * permission). musl's mode word has three read, three write and three
  * execute bits, one triple per class, and this port's own report of that word
- * --- `fill_kstat', just above --- can only ever hold the same bit in all
- * three positions of a triple: `writable' is one boolean and the read bit is
- * unconditional, so the read and write triples are always 000 or 111, never a
- * mixture. That is the shape a request is judged against.
+ * --- `fill_kstat', just above --- is one of four for a file: the read bits
+ * unconditional, the owner's write bit where it is `writable', the execute bits
+ * all three or none. That is the shape a request is judged against.
  *
  * A REQUEST THIS PORT CANNOT HONESTLY GRANT IS REFUSED, NOT ROUNDED.
  * `chmod' reporting success for a mode it did not set is exactly the
@@ -707,12 +709,10 @@ static syscall_arg_t do_fstatat(int dirfd, const char* path, struct kstat* st, i
  * `kal_fs_set_executable_at', which is where an unsupported volume's
  * `kal_err_not_supported' --- ENOSYS --- comes from.
  *
- * Everything else --- a real 0644-style mode, where the read and write bits
- * differ between classes --- fails rule (a) against EVERY reachable current
- * mode, because this port never reports one. It is refused as ENOSYS, the
- * same answer this port has always given `chmod', for the same reason: a
- * mode word is not what a capability-shaped volume stores. README.md's limits
- * table gives the four reachable modes and worked examples. */
+ * Everything else --- 0600, 0700, `u+x', `a+w' --- fails rule (a) or (b), for
+ * this port never reports such a mode. It is refused as ENOSYS: a mode word is
+ * not what a capability-shaped volume stores. docs/design.md gives the four
+ * modes and what is granted. */
 static syscall_arg_t do_chmod(int dirfd, const char* path, mode_t mode)
 {
 	struct okm_at at;
@@ -728,7 +728,7 @@ static syscall_arg_t do_chmod(int dirfd, const char* path, mode_t mode)
 
 	/* The mode `fill_kstat' would report for this node today. */
 	unsigned current = 0444u;
-	if (info.writable) current |= 0222u;
+	if (info.writable) current |= 0200u;
 	if (info.kind == kal_node_directory) current |= 0111u;
 	else if ((info.present & KAL_INFO_EXECUTABLE) && info.executable) current |= 0111u;
 
@@ -3701,13 +3701,12 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 #ifdef SYS_membarrier
 	case SYS_membarrier: return -ENOSYS;
 #endif
-	/* THE MASK IS ZERO AND STAYS ZERO, which is the truth: openkal creates a file without a
-	 * mode (`kal_fs_open'), so nothing is masked and no mask set here would be applied. It
-	 * answered ENOSYS, and -1 read as a mask is every bit: `chmod +x' in busybox added
-	 * nothing. The one mode that has an effect, whether a file may be started, is that of the
-	 * call that makes it (`open_file', `do_chmod'). */
+	/* THE MASK IS 022 AND NO OTHER IS HELD. openkal creates a file without a mode
+	 * (`kal_fs_open'), and a file made is reported 0644 (`fill_kstat'), which is what a
+	 * mask of 022 leaves; a mask set here would be applied to nothing. It answered ENOSYS,
+	 * and -1 read as a mask is every bit: `chmod +x' in busybox added nothing. */
 #ifdef SYS_umask
-	case SYS_umask: return 0;
+	case SYS_umask: return 022;
 #endif
 	/* THE RELEASE FIELD IS THIS LIBRARY'S VERSION, AND IT USED TO BE A CONSTANT
 	 * THAT WAS WRONG. It read "0.5.0" through every release after 0.5.0, so a

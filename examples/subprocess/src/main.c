@@ -873,9 +873,8 @@ int main(int argc, char** argv)
 	 * failed at once. It reproduces natively with a script, which is what a
 	 * consumer meets on an ordinary machine.
 	 *
-	 * The script is made executable by the SHELL and not by this program:
-	 * `chmod' is refused here, so a script this program wrote would be refused
-	 * for its mode and the observation would hold for the wrong reason. */
+	 * The script is made executable by the SHELL and not by this program, so
+	 * that what is observed does not depend on this library's `chmod'. */
 	if (expect_shell) {
 		char here[512];
 		if (!getcwd(here, sizeof here)) here[0] = 0;
@@ -943,9 +942,9 @@ int main(int argc, char** argv)
 			 * grant the bit, and the spawn below is still asked — a system
 			 * with no execute bit at all still has to refuse this name. */
 			errno = 0;
-			const int ce = chmod(path, 0777);
+			const int ce = chmod(path, 0755);
 			if (ce != 0 && errno != ENOSYS)
-				printf("   chmod(0777) on a fresh file: errno=%d (expected 0 or ENOSYS)\n",
+				printf("   chmod(0755) on a fresh file: errno=%d (expected 0 or ENOSYS)\n",
 				       errno);
 			check(ce == 0 || errno == ENOSYS,
 			      "the file this probe wrote is made executable, or the system says it cannot be");
@@ -969,16 +968,12 @@ int main(int argc, char** argv)
 	 *
 	 * THE JUDGEMENT, AND WHY IT IS NARROW. `kal_node_info' carries one
 	 * `writable' boolean and, since 0.13, one `executable' boolean --- neither
-	 * is per class of caller, so the mode this port can ever REPORT is one of
-	 * four: 0444, 0555, 0666 or 0777. `chmod' is granted only a request that
-	 * asks for one of those four *and* changes nothing this port cannot
-	 * change: every bit outside the three execute positions must already
-	 * match what `stat' reports, and the three execute bits must come out
-	 * either all clear or all set to match the read bits (which are always
-	 * all three, above). A real per-class mode --- the ordinary 0644 a
-	 * program creates a file with --- fails the first test against every one
-	 * of the four and is refused precisely as it always was: this row is
-	 * about the one bit 0.13 added a route for, not a general chmod. */
+	 * is per class of caller, so the mode of a file this port can ever REPORT
+	 * is one of four: 0444, 0555, 0644 or 0755 (0.32.4). `chmod' is granted only
+	 * a request that asks for one of them *and* changes nothing this port cannot
+	 * change: every bit outside the three execute positions must already match
+	 * what `stat' reports, and the three execute bits must come out either all
+	 * clear or all set. */
 	{
 		const char* path = "chmod-roundtrip.tmp";
 		FILE* f = fopen(path, "w");
@@ -990,12 +985,12 @@ int main(int argc, char** argv)
 			struct stat before;
 			check(stat(path, &before) == 0, "its mode can be read before any chmod");
 			/* The control: what this port reports for a freshly written,
-			 * writable file is 0666 --- both read and write, uniformly,
+			 * writable file is 0644 --- read for all, write for the owner,
 			 * and no execute bit --- which is the starting point every
 			 * assertion below depends on. */
-			const int base_ok = (before.st_mode & 07777) == 0666;
+			const int base_ok = (before.st_mode & 07777) == 0644;
 			if (!base_ok)
-				printf("   fresh file mode: 0%o (expected 0666)\n",
+				printf("   fresh file mode: 0%o (expected 0644)\n",
 				       (unsigned)(before.st_mode & 07777));
 			check(base_ok,
 			      "a freshly written file is reported readable and writable"
@@ -1012,10 +1007,10 @@ int main(int argc, char** argv)
 			 * assertions below follow the refusal instead of the grant ---
 			 * still exercising the same call, and the same read-back. */
 			errno = 0;
-			const int e1 = chmod(path, 0777);
+			const int e1 = chmod(path, 0755);
 			const int volume_has_it = (e1 == 0);
 			if (!volume_has_it && errno != ENOSYS)
-				printf("   chmod(0777) from 0666: rc=%d errno=%d"
+				printf("   chmod(0755) from 0644: rc=%d errno=%d"
 				       " (expected 0, or -1/ENOSYS where the volume declines)\n",
 				       e1, errno);
 			check(e1 == 0 || errno == ENOSYS,
@@ -1025,12 +1020,12 @@ int main(int argc, char** argv)
 			struct stat mid;
 			check(stat(path, &mid) == 0, "the mode can be read back after that call");
 			if (volume_has_it) {
-				check((mid.st_mode & 07777) == 0777,
+				check((mid.st_mode & 07777) == 0755,
 				      "and a granted request round-trips through stat");
 				check(access(path, X_OK) == 0,
 				      "and access(X_OK) agrees once the bit is set");
 			} else {
-				check((mid.st_mode & 07777) == 0666,
+				check((mid.st_mode & 07777) == 0644,
 				      "and a request the volume declined left the mode unchanged");
 				check(access(path, X_OK) == 0,
 				      "and access(X_OK) still answers yes for anything that exists,"
@@ -1040,13 +1035,13 @@ int main(int argc, char** argv)
 
 			/* --- turning it back off, or the same no-op, is the same call - */
 			errno = 0;
-			const int e2 = chmod(path, 0666);
+			const int e2 = chmod(path, 0644);
 			check(e2 == 0, volume_has_it
 			      ? "chmod clearing exec back to none succeeds"
 			      : "chmod equal to the mode already reported succeeds"
 			        " even where the volume declines the property");
 			struct stat off;
-			check(stat(path, &off) == 0 && (off.st_mode & 07777) == 0666,
+			check(stat(path, &off) == 0 && (off.st_mode & 07777) == 0644,
 			      "and it round-trips through stat");
 			if (volume_has_it)
 				check(access(path, X_OK) != 0 && errno == EACCES,
@@ -1054,22 +1049,58 @@ int main(int argc, char** argv)
 
 			/* --- refused: a request outside the two shapes above ---------- */
 			errno = 0;
-			const int e3 = chmod(path, 0644);
+			const int e3 = chmod(path, 0600);
 			if (e3 != -1 || errno != ENOSYS)
-				printf("   chmod(0644) from 0666: rc=%d errno=%d (expected -1, ENOSYS)\n",
+				printf("   chmod(0600) from 0644: rc=%d errno=%d (expected -1, ENOSYS)\n",
 				       e3, errno);
 			check(e3 == -1 && errno == ENOSYS,
 			      "a request this port cannot honestly grant is refused with ENOSYS"
 			      " --- not rounded to the nearest mode it can report");
 			struct stat after;
-			check(stat(path, &after) == 0 && (after.st_mode & 07777) == 0666,
+			check(stat(path, &after) == 0 && (after.st_mode & 07777) == 0644,
 			      "and the mode is exactly as the refused call left it");
 
 			/* --- a no-op equal to the current mode always succeeds -------- */
 			errno = 0;
-			check(chmod(path, 0666) == 0,
+			check(chmod(path, 0644) == 0,
 			      "a request equal to the mode already reported succeeds,"
 			      " asking nothing of the volume");
+
+			/* --- every row of the table, each from a file as it was made --- */
+			{
+				const mode_t mask = umask(022);
+				umask(mask);
+				const struct { const char* said; mode_t asks; int granted; } rows[] = {
+					{ "755",  0755,                     1 },
+					{ "644",  0644,                     1 },
+					{ "+x",   0644 | (0111 & ~mask),    1 },
+					{ "a+x",  0644 | 0111,              1 },
+					{ "go-w", 0644 & ~022,              1 },
+					{ "600",  0600,                     0 },
+					{ "700",  0700,                     0 },
+					{ "u+x",  0644 | 0100,              0 },
+					{ "a+w",  0644 | 0222,              0 },
+				};
+				for (unsigned i = 0; i < sizeof rows / sizeof rows[0]; i++) {
+					const int changes = rows[i].asks != 0644;
+					const mode_t expected = rows[i].granted && (volume_has_it || !changes) ? rows[i].asks : 0644;
+					struct stat now;
+					char what[96];
+					unlink(path);
+					const int made = open(path, O_WRONLY | O_CREAT, 0666);
+					if (made >= 0) close(made);
+					errno = 0;
+					const int rc = chmod(path, rows[i].asks);
+					const int answered = rows[i].granted && (volume_has_it || !changes)
+					                     ? rc == 0 : rc == -1 && errno == ENOSYS;
+					snprintf(what, sizeof what, "chmod %s is %s", rows[i].said,
+					         rows[i].granted ? "granted" : "refused");
+					check(answered && stat(path, &now) == 0 && (now.st_mode & 07777) == expected, what);
+				}
+				unlink(path);
+				const int made = open(path, O_WRONLY | O_CREAT, 0666);
+				if (made >= 0) close(made);
+			}
 
 			/* --- a file made with a mode that may be started (0.31.4) ----- *
 			 *
@@ -1077,23 +1108,23 @@ int main(int argc, char** argv)
 			 * `chmod'. The mode is that of a file the call makes: one that is
 			 * there keeps what it has. */
 			const char *const made = "chmod-made-probe.tmp";
-			const unsigned startable = volume_has_it ? 0777u : 0666u;
+			const unsigned startable = volume_has_it ? 0755u : 0644u;
 			struct stat m;
 			unlink(made);
 			int fd = open(made, O_WRONLY | O_CREAT | O_TRUNC, 0755);
 			check(fd >= 0 && write(fd, "x", 1) == 1 && close(fd) == 0 && stat(made, &m) == 0
 			      && (m.st_mode & 07777) == startable,
 			      "a file made with a mode that may be started may be, where the volume records it");
-			check(chmod(made, 0666) == 0, "the right is taken away again");
+			check(chmod(made, 0644) == 0, "the right is taken away again");
 			fd = open(made, O_WRONLY | O_CREAT | O_TRUNC, 0755);
-			check(fd >= 0 && close(fd) == 0 && stat(made, &m) == 0 && (m.st_mode & 07777) == 0666 && m.st_size == 0,
+			check(fd >= 0 && close(fd) == 0 && stat(made, &m) == 0 && (m.st_mode & 07777) == 0644 && m.st_size == 0,
 			      "opened again with the same mode, a file that is there is emptied and keeps what it has");
 			errno = 0;
 			check(open(made, O_WRONLY | O_CREAT | O_EXCL, 0755) == -1 && errno == EEXIST,
 			      "one that has to be new is refused as before");
 			unlink(made);
 			fd = open(made, O_WRONLY | O_CREAT | O_EXCL, 0644);
-			check(fd >= 0 && close(fd) == 0 && stat(made, &m) == 0 && (m.st_mode & 07777) == 0666,
+			check(fd >= 0 && close(fd) == 0 && stat(made, &m) == 0 && (m.st_mode & 07777) == 0644,
 			      "a file made with a mode that may not be started may not be");
 			unlink(made);
 			if (symlink(made, "chmod-link-probe.tmp") == 0) {
@@ -1126,13 +1157,32 @@ int main(int argc, char** argv)
 		FILE* g = fopen("fchmod-probe.tmp", "w");
 		if (g) {
 			errno = 0;
-			const int fe = fchmod(fileno(g), 0777);
+			const int fe = fchmod(fileno(g), 0755);
 			check(fe == -1 && errno == ENOSYS,
 			      "fchmod has no name to hand kal_fs_set_executable_at, and says so");
 			fclose(g);
 			unlink("fchmod-probe.tmp");
 		} else {
 			check(0, "a file exists for the fchmod probe");
+		}
+
+		/* The rows a program here cannot make: a node its owner may not write is
+		 * made by the shell. */
+		if (expect_shell) {
+			const int made = system("echo x > ro.tmp && chmod 444 ro.tmp && echo x > rox.tmp && chmod 555 rox.tmp"
+			                        " && mkdir ro.dir rw.dir && chmod 555 ro.dir");
+			struct stat st;
+			check(made == 0, "a shell makes what may not be written");
+			check(stat("ro.tmp", &st) == 0 && (st.st_mode & 07777) == 0444, "a file that may not be written is 0444");
+			errno = 0;
+			check(chmod("ro.tmp", 0444) == 0 && chmod("ro.tmp", 0644) == -1 && errno == ENOSYS,
+			      "and is not made writable");
+			check(stat("rox.tmp", &st) == 0 && (st.st_mode & 07777) == 0555, "one that may be started is 0555");
+			check(stat("rw.dir", &st) == 0 && (st.st_mode & 07777) == 0755, "a directory is 0755");
+			check(chmod("rw.dir", 0755) == 0, "and chmod 755 of it is granted");
+			check(stat("ro.dir", &st) == 0 && (st.st_mode & 07777) == 0555, "one that may not be written is 0555");
+			check(system("chmod u+w ro.tmp rox.tmp ro.dir && rm -rf ro.tmp rox.tmp ro.dir rw.dir") == 0,
+			      "and the shell takes them away");
 		}
 	}
 
