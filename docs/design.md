@@ -223,7 +223,7 @@ success for a program it had not started.
 Four names have no C in musl to fall back on — `setjmp`, `longjmp`,
 `sigsetjmp` and the cancellable system-call sequence. The first three are
 supplied by one assembly file that assembles for every object format (since
-0.33.0 `sigsetjmp` saves the mask and `siglongjmp` restores it); the
+0.32.4 `sigsetjmp` saves the mask and `siglongjmp` restores it); the
 fourth is a C function, because what it did that C could not do was issue a
 system call from a known instruction, and there is no such instruction here.
 
@@ -432,7 +432,7 @@ own refusal as `ENOSPC`: a compiler given 520 defines could not be started
 
 openkal delivers no signal: nothing interrupts a running program. It reports how many
 requests to end the program have arrived (`kal_process_stop_requested`), and a program
-causes some signals itself. Since 0.33.0 the disposition of every signal and the mask of
+causes some signals itself. Since 0.32.4 the disposition of every signal and the mask of
 every thread are kept here, `sigaction`, `sigprocmask`, `sigpending` and `sigaltstack`
 answer from them, and a handler runs **where the program calls this library**.
 

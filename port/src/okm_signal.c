@@ -1,4 +1,4 @@
-/* Signals (0.33.0).
+/* Signals (0.32.4).
  *
  * openkal delivers none: a running program is not interrupted. What it offers is
  * a word that counts the requests to end the program

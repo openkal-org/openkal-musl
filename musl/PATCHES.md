@@ -575,7 +575,7 @@ exits 139 with a core dumped. Every uncaught exception, `assert`,
 `std::terminate` and `__stack_chk_fail` over this port therefore reported a
 segmentation fault. They now reach `kal_abort`, which raises the signal on
 openkal-linux and ends with a distinguished status on the other two. Since
-0.33.0 the action is the handler where one is installed (port/src/okm_signal.c).
+0.32.4 the action is the handler where one is installed (port/src/okm_signal.c).
 
 Three numbers are musl's own and must never terminate anything:
 `pthread_impl.h` reserves 32, 33 and 34 for the timer thread, cancellation and
@@ -876,7 +876,7 @@ name). Each is read as `intptr_t`, the width of what was passed, and widened.
 `okm_memory`, `okm_objects`, `okm_storage`, `okm_image`, `okm_context`, `okm_blocked` and `okm_pending`, before the fields whose position is an interface: the memory of a
 descriptor this port gave a context musl did not start (`port/src/okm_adopt.c`), the thread-local objects and variables of a
 thread of an ok image (`port/src/image/okm_thread_local.c`), the image whose function the thread runs, which it holds, and the
-port's record of its context (`port/src/okm_thread.c`), and since 0.33.0 the thread's signal mask and what is pending
+port's record of its context (`port/src/okm_thread.c`), and since 0.32.4 the thread's signal mask and what is pending
 for it (`port/src/okm_signal.c`). The header declares the port's functions that musl's sources call.
 
 ### `src/thread/pthread_create.c`

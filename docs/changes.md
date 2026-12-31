@@ -2,7 +2,7 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
-## What 0.33.0 changes
+## What 0.32.4 changes
 
 What busybox, xz, make, Tcl and libpcre2 asked of a system and were refused.
 [Design notes](design.md#signals) state the signals; `examples/signals` holds each answer against the same program's on Linux.

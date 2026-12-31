@@ -1,7 +1,7 @@
 [package]
 namespace   = "mcpplibs"
 name        = "openkal-musl"
-version     = "0.33.0"
+version     = "0.32.4"
 # `embed' and `exclude' on a dependency edge (the allocator, below) are mcpp
 # 2026.11.2.1's; an older engine refuses the edge rather than building a C
 # library without its allocator.
@@ -664,7 +664,7 @@ flags = [
 # instead (spelled as mimalloc spells it, `(1)'). MI_PROFILE=0: mimalloc's own
 # heap profiler writes files through a system's loader and module list, and a
 # program measured on openkal is measured by okprof (openkal-image).
-# MI_FREE_USE_PAGEMAP (0.33.0): `free' finds a block's page in mimalloc's page
+# MI_FREE_USE_PAGEMAP (0.32.4): `free' finds a block's page in mimalloc's page
 # map and not by the address of a 256 MiB boundary, so an arena is aligned to a
 # slice (64 KiB). Where memory is one growing region (WebAssembly) the first
 # arena otherwise lay at 256 MiB or above.

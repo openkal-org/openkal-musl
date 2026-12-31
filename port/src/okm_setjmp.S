@@ -8,7 +8,7 @@
  * them was made by reading the contents of those files rather than checking
  * that they exist.
  *
- * `sigsetjmp' records the signal mask when asked to (0.33.0, okm_signal.c): a
+ * `sigsetjmp' records the signal mask when asked to (0.32.4, okm_signal.c): a
  * handler left by `siglongjmp' must not leave its signal blocked. It cannot be a
  * C function around `setjmp', which would record its own frame. It keeps the
  * return address and one register in the record (`__fl', and the word after

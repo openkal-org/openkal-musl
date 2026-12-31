@@ -408,7 +408,7 @@ extern __typeof(kal_memory_info) kal_memory_info __attribute__((__weak__));
 /* THE FIRST ARENA'S SIZE, IN KiB, for a program that can have `total' bytes of memory in all
  * (`kal_memory_info'; `told' is zero where that is not said). Up to 4 GiB: a sixteenth of it,
  * at least 32 MiB and at most 256 MiB, in units of the smallest arena mimalloc admits
- * (0.33.0). A gibibyte at once was more than a small machine or a 4 GiB WebAssembly memory
+ * (0.32.4). A gibibyte at once was more than a small machine or a 4 GiB WebAssembly memory
  * has to spare. Above 4 GiB, and where nothing is said, mimalloc's own gibibyte. */
 long __okm_arena_kib(int told, unsigned long long total);
 long __okm_arena_kib(int told, unsigned long long total)
