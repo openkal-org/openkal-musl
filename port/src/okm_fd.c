@@ -422,7 +422,8 @@ int okm_fd_get_cloexec(int fd)
  * into the caller's buffer instead of answering with a pointer into its own,
  * which is what lets this library behave the same whether the implementation is
  * linked into it, loaded beside it, or across a boundary. */
-static struct { struct kal_dir dir; char name[256]; size_t len; } g_pre[OKM_MAX_PREOPEN];
+static struct { struct kal_dir dir; const char* name; size_t len; } g_pre[OKM_MAX_PREOPEN];
+static char g_pre_names[OKM_PREOPEN_NAMES];
 static int g_npre;
 
 struct kal_dir okm_cwd_dir;
@@ -559,17 +560,20 @@ static void streams_and_directories(void)
 
 	const kal_uintptr n = okm_fs_preopen_count();
 	g_npre = 0;
+	size_t kept = 0;
 	for (kal_uintptr i = 0; i < n && g_npre < OKM_MAX_PREOPEN; i++) {
 		struct kal_dir d; kal_uintptr l = 0;
 		/* The name is copied into this layer's own storage. It answered with a
 		 * pointer into the implementation's, which is meaningful only while the
 		 * implementation shares this address space --- and this library is the
 		 * one consumer that must behave the same whichever way it is reached. */
-		if (okm_fs_preopen(i, &d, g_pre[g_npre].name,
-		                   sizeof g_pre[g_npre].name - 1, &l) != kal_ok) continue;
-		if (l >= sizeof g_pre[g_npre].name) continue;
-		g_pre[g_npre].name[l] = 0;
-		g_pre[g_npre].dir = d; g_pre[g_npre].len = l;
+		char* const name = g_pre_names + kept;
+		const size_t room = sizeof g_pre_names - kept;
+		if (okm_fs_preopen(i, &d, name, room - 1, &l) != kal_ok) continue;
+		if (l >= room) continue;
+		name[l] = 0;
+		kept += l + 1;
+		g_pre[g_npre].dir = d; g_pre[g_npre].name = name; g_pre[g_npre].len = l;
 		g_npre++;
 	}
 

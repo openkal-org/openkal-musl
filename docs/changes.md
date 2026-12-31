@@ -2,6 +2,12 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.32.3 changes
+
+**A program knows every directory it is given.** The table had 64 entries, and room for a name of 255 bytes; what was over was left
+out, and nothing said so. A start gives 128 now where a system shows a directory at no other name than its own, and the names of a
+person's projects are as long as they are. `examples/grants` holds both.
+
 ## What 0.32.2 changes
 
 **A program may have as many sockets as descriptors.** The table of sockets had 128 entries beside one of 1024 descriptors: a
