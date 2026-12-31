@@ -123,9 +123,8 @@ static size_t whole(size_t n) { return (n + g_grain - 1) & ~(g_grain - 1); }
 /* THE ALIGNMENT A PART WAS TAKEN AT, without regions. `kal_free' is told the
  * alignment `kal_alloc' was, and mimalloc frees with the address and the size
  * only; a part taken at an alignment other than the grain is recorded here
- * until it is freed. There are few: mimalloc states an alignment for an arena
- * (256 MiB, where its page information is aligned) and for a block too large
- * for one. */
+ * until it is freed. There are few: mimalloc states such an alignment for an
+ * arena (a slice, 64 KiB) and for a block too large for one. */
 struct okm_aligned_part {
 	void *addr;
 	size_t align;
@@ -406,13 +405,27 @@ static void okm_malloc_preference(void)
 
 extern __typeof(kal_memory_info) kal_memory_info __attribute__((__weak__));
 
-/* AN ARENA'S SIZE, IN KiB. With regions, addresses reserved and backed part by
- * part: an eighth of the memory this program may use (0.33.0, `kal_memory_info'),
- * in units of the smallest arena mimalloc admits and at most its own gibibyte,
- * which is also taken where nothing is told. A gibibyte at once was more than a
- * small machine or a 4 GiB WebAssembly memory has to spare. What mimalloc
- * reserves is at least 64 MiB, the request and room for its records, and is
- * aligned to a slice, 64 KiB (MI_FREE_USE_PAGEMAP, mcpp.toml).
+/* THE FIRST ARENA'S SIZE, IN KiB, for a program that can have `total' bytes of memory in all
+ * (`kal_memory_info'; `told' is zero where that is not said). Up to 4 GiB: a sixteenth of it,
+ * at least 32 MiB and at most 256 MiB, in units of the smallest arena mimalloc admits
+ * (0.33.0). A gibibyte at once was more than a small machine or a 4 GiB WebAssembly memory
+ * has to spare. Above 4 GiB, and where nothing is said, mimalloc's own gibibyte. */
+long __okm_arena_kib(int told, unsigned long long total);
+long __okm_arena_kib(int told, unsigned long long total)
+{
+	const unsigned long long gib = 1024 * 1024, least = 32 * 1024;   /* in KiB */
+	const unsigned long long unit = MI_ARENA_MIN_SIZE / MI_KiB;
+	if (!told || total > 4ull << 30) return (long)gib;
+	unsigned long long kib = total / 16 / 1024 / unit * unit;
+	if (kib > gib / 4) kib = gib / 4;
+	if (kib < least) kib = least;
+	return (long)kib;
+}
+
+/* What is asked of mimalloc for an arena. With regions, addresses reserved and backed part
+ * by part, of the size above; mimalloc reserves 64 MiB at least, the request and room for
+ * its records, aligned to a slice, 64 KiB (MI_FREE_USE_PAGEMAP, mcpp.toml). A person's
+ * MIMALLOC_ARENA_RESERVE stands in place of it.
  *
  * Without regions memory is `kal_alloc' and is backed whole at once, which is a
  * firmware's pool on a machine of some hundred mebibytes: an arena is then
@@ -422,15 +435,10 @@ extern __typeof(kal_memory_info) kal_memory_info __attribute__((__weak__));
 static long okm_arena_reserve(void)
 {
 	if (!regions()) return 16 * 1024;
-	const kal_u64 most = 1024 * 1024, least = MI_ARENA_MIN_SIZE / MI_KiB;
-	kal_u64 kib = most;
 	struct kal_memory_status status = { .self_size = sizeof status };
-	if (kal_memory_info && kal_memory_info(&status) == kal_ok && (status.present & KAL_MSTATUS_TOTAL)) {
-		kib = status.total_bytes / 8 / 1024 / least * least;
-		if (kib > most) kib = most;
-		if (kib < least) kib = least;
-	}
-	return (long)kib;
+	const int told = kal_memory_info && kal_memory_info(&status) == kal_ok
+	                 && (status.present & KAL_MSTATUS_TOTAL);
+	return __okm_arena_kib(told, told ? status.total_bytes : 0);
 }
 
 static void begins(void)
@@ -447,10 +455,13 @@ static void begins(void)
 
 /* A PROGRAM STARTED FROM A SNAPSHOT (0.27.0, okm_start.c): the randomness the
  * initialisers ran without is drawn now, as mimalloc draws it again where it
- * started weakly, and the arena is reserved at its own size again. */
+ * started weakly, and the arena is reserved at its own size again, or at the one
+ * this start's MIMALLOC_ARENA_RESERVE states. */
 static void resumes(void)
 {
-	mi_option_set(mi_option_arena_reserve, okm_arena_reserve());
+	/* The option is as at a start: mimalloc reads the variable when it next asks. */
+	_mi_process.options[mi_option_arena_reserve].init = MI_OPTION_UNINIT;
+	mi_option_set_default(mi_option_arena_reserve, okm_arena_reserve());
 	okm_malloc_preference();
 	mi_theap_t* theap = _mi_theap_default();
 	if (theap != NULL) {
