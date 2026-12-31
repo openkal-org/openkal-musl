@@ -158,23 +158,32 @@ static int read_only(struct kal_dir from, const char* path, struct kal_dir* out)
 	return e == kal_ok;
 }
 
-/* As many directories as a start gives a program (openkal's own programs are
- * given 64 at most): each is known by its name, here and in a program this one
+/* As many directories as a start gives a program, less a few for what an
+ * implementation adds: each is known by its name, here and in a program this one
  * starts in turn. The first one not found is the status. */
-#define MANY 60
+#define MANY 124
+static int many_here(void)
+{
+	kal_uintptr most = 0;
+	if (kal_process_limits(&most) != kal_ok || most < 8) most = 64;
+	return most - 4 < MANY ? (int)most - 4 : MANY;
+}
+/* A name of more than 255 bytes is a name (0.32.3). */
+#define LONG "/a-directory-whose-name-is-as-long-as-those-of-a-persons-projects-may-well-be-and-which-counts-more-bytes-than-one-would-write-by-hand-a-directory-whose-name-is-as-long-as-those-of-a-persons-projects-may-well-be-and-which-counts-more-bytes"
 static int many(const char* top, int again)
 {
-	for (int i = 0; i < MANY; i++) {
+	const int n = many_here();
+	for (int i = 0; i < n; i++) {
 		char name[4096];
-		snprintf(name, sizeof name, "%s/given-%02d/file", top, i);
+		snprintf(name, sizeof name, "%s" LONG "/given-%03d/file", top, i);
 		if (access(name, R_OK) != 0) return 1 + i;
 	}
 	if (!again) return 0;
 	char* argv[] = { g_self, "--many-third", (char*)top, 0 };
 	pid_t pid;
 	int status = 0;
-	if (posix_spawn(&pid, g_self, 0, 0, argv, environ)) return 100;
-	if (waitpid(pid, &status, 0) != pid || !WIFEXITED(status)) return 101;
+	if (posix_spawn(&pid, g_self, 0, 0, argv, environ)) return 126;
+	if (waitpid(pid, &status, 0) != pid || !WIFEXITED(status)) return 127;
 	return WEXITSTATUS(status) ? 128 + WEXITSTATUS(status) : 0;
 }
 
@@ -182,9 +191,11 @@ static void given_many(const char* dir, const char* bin)
 {
 	static struct kal_preopen all[1 + MANY];
 	static char names[MANY][4096], file[4096];
-	int made = 1;
-	for (int i = 0; i < MANY; i++) {
-		snprintf(names[i], sizeof names[i], "%s/given-%02d", dir, i);
+	const int n = many_here();
+	snprintf(file, sizeof file, "%s" LONG, dir);
+	int made = mkdir(file, 0700) == 0;
+	for (int i = 0; i < n; i++) {
+		snprintf(names[i], sizeof names[i], "%s" LONG "/given-%03d", dir, i);
 		snprintf(file, sizeof file, "%s/file", names[i]);
 		made = made && mkdir(names[i], 0700) == 0;
 		const int fd = open(file, O_CREAT | O_WRONLY, 0600);
@@ -196,11 +207,12 @@ static void given_many(const char* dir, const char* bin)
 	 * not at all. */
 	struct kal_dir where = { 0 };
 	made = made && kal_fs_open_dir(root(), bin + 1, strlen(bin + 1), &where) == kal_ok;
-	check(made, "sixty more directories");
+	printf("   a start gives %d here besides its own\n", n);
+	check(made, "as many more directories as a start gives");
 	all[0] = (struct kal_preopen){ where, bin, strlen(bin) };
 	const char* args[] = { g_self, "--many", dir };
 	const kal_uintptr lens[] = { strlen(g_self), 6, strlen(dir) };
-	const struct kal_spawn how = { root(), where, 0, all, 1 + MANY, 0 };
+	const struct kal_spawn how = { root(), where, 0, all, 1 + (kal_uintptr)n, 0 };
 	struct kal_process p = { 0 };
 	int status = -1, terminated = 0;
 	if (kal_process_spawn(&how, g_self + 1, strlen(g_self + 1), args, lens, 3, 0, 0, 0, 0, &p) == kal_ok) {
@@ -209,11 +221,13 @@ static void given_many(const char* dir, const char* bin)
 	}
 	check(!terminated && status == 0, "a program given so many finds a file in each, and so does one it starts");
 	if (status) printf("   it reported %d\n", status);
-	for (int i = 0; i < MANY; i++) {
+	for (int i = 0; i < n; i++) {
 		snprintf(file, sizeof file, "%s/file", names[i]);
 		unlink(file); rmdir(names[i]);
 		kal_close((struct kal_handle){KAL_KIND_DIR, all[1 + i].dir.h});
 	}
+	snprintf(file, sizeof file, "%s" LONG, dir);
+	rmdir(file);
 	kal_close((struct kal_handle){KAL_KIND_DIR, where.h});
 }
 

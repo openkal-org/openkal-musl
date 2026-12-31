@@ -92,7 +92,10 @@
 #define OKM_MAX_SOCK  OKM_MAX_FD
 #define OKM_MAX_PATH  4096
 #define OKM_MAX_DIRS  64
-#define OKM_MAX_PREOPEN 64    /* directories a program is given, which are no more anywhere */
+/* Directories a program is given, and the bytes of their names: more than a start gives anywhere (`kal_process_limits', 128 at
+ * most in 2026). What is over is not held, and nothing says so, so neither is near. The names are zeros until one is kept. */
+#define OKM_MAX_PREOPEN 256
+#define OKM_PREOPEN_NAMES 131072
 #define OKM_DIR_PATH  512
 
 /* The bounds are fixed and exhaustion is refused rather than grown around. A
