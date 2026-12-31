@@ -382,6 +382,8 @@ void __okm_sig_forked   (void);
 int  __okm_sig_stand_for(void);
 int  __okm_sig_passes_on(void);
 void __okm_sig_ended_as (int sig);
+long __okm_sig_timer    (int which, const long* value, long* old);
+void __okm_sig_alarm_drop(void);
 
 /* The children, in okm_syscall.c: those that have ended are noticed, and a wait upon the
  * only one still running where there is one (nonzero). */

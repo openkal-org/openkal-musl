@@ -11,6 +11,9 @@ What busybox, xz, make, Tcl and libpcre2 asked of a system and were refused.
   where openkal reports requests, and for the signals a program causes itself. A handler runs at a system call or inside a
   wait, which returns `EINTR` or goes on as `SA_RESTART` says. A request does not say which of the three it is: it is
   `SIGINT` where that has a handler. A shell survives Ctrl-C, and a program that refused to start without a handler runs.
+- **`alarm` and `setitimer(ITIMER_REAL)` raise `SIGALRM`**, at a call or inside a wait, and a program with `SIG_DFL` ends
+  with status 142 also while it computes. `alarm` answered 0 and nothing happened. A program with no alarm reads no clock
+  for it. A handler for `SIGPROF` or `SIGVTALRM` is refused, for nothing raises them.
 - **A shell's `wait` returns.** `sigsuspend`, `pause`, `poll` and `select` end once a child has ended, where `SIGCHLD` has a
   handler. `sh -c 'sleep 1 & wait'` of busybox did not end.
 - **The mask is kept.** `sigprocmask`, `sigpending`, `sigwait` and its family answer, a blocked signal waits until it is

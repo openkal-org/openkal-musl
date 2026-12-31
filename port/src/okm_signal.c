@@ -2,8 +2,8 @@
  *
  * openkal delivers none: a running program is not interrupted. What it offers is
  * a word that counts the requests to end the program
- * (`kal_process_stop_requested') and the end of a program it started, and beside
- * them there are the signals a program causes itself. So the dispositions and
+ * (`kal_process_stop_requested'), the end of a program it started and a clock,
+ * and beside them there are the signals a program causes itself. So the dispositions and
  * the masks are kept here, and a handler runs where this library is entered: at
  * a system call, and inside a wait, which is made in steps of at most fifty
  * milliseconds while something can arrive. A program that installs nothing and
@@ -22,6 +22,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <sys/syscall.h>
+#include <sys/time.h>
 #include <ucontext.h>
 #include <okm_image.h>
 #include "ksigaction.h"
@@ -100,6 +101,113 @@ static void pend_program(int sig, int code)
 	__okm_sig_live = 1;
 }
 
+/* --- the alarm ------------------------------------------------------------- */
+
+/* `alarm' and `setitimer(ITIMER_REAL)': a deadline on the monotonic clock, looked at where
+ * the requests are, and at no time while there is none. A context of its own ends the
+ * program where the deadline passes and SIGALRM is SIG_DFL, also while it calls nothing. */
+static u64 g_alarm_at __attribute__((__aligned__(8)));      /* ns; 0: none */
+static u64 g_alarm_every __attribute__((__aligned__(8)));   /* ns; 0: once */
+static volatile kal_u32 g_alarm_word;                       /* changes when the deadline does */
+static int g_timer_runs;
+
+static void alarm_changed(void)
+{
+	kal_uintptr woken = 0;
+	__atomic_add_fetch(&g_alarm_word, 1, __ATOMIC_ACQ_REL);
+	if (g_timer_runs) okm_task_wake(&g_alarm_word, 1, &woken);
+}
+
+/* A deadline that has passed pends SIGALRM, and an interval sets the next one. */
+static void alarm_due(void)
+{
+	u64 at = load64(&g_alarm_at);
+	if (!at) return;
+	const u64 now = kal_time_monotonic();
+	if (now < at) return;
+	const u64 every = load64(&g_alarm_every);
+	const u64 next = every ? at + ((now - at) / every + 1) * every : 0;
+	if (handler_of(SIGALRM) != (uintptr_t)SIG_IGN) pend_program(SIGALRM, SI_KERNEL);
+	if (__atomic_compare_exchange_n(&g_alarm_at, &at, next, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+		alarm_changed();
+}
+
+static void timer(void* arg)
+{
+	(void)arg;
+	for (;;) {
+		const kal_u32 seen = __atomic_load_n(&g_alarm_word, __ATOMIC_ACQUIRE);
+		const u64 at = load64(&g_alarm_at);
+		kal_u64 bound = 0;
+		if (at) {
+			const u64 now = kal_time_monotonic();
+			if (now < at) bound = at - now;
+			else if (handler_of(SIGALRM) == (uintptr_t)SIG_DFL && !(first_blocked() & BIT(SIGALRM)))
+				kal_exit(128 + SIGALRM);
+		}
+		/* A handler's deadline is taken by a context that runs it, which changes the word. */
+		if (okm_task_wait(&g_alarm_word, seen, bound) == kal_err_not_supported) return;
+	}
+}
+
+/* Seconds and microseconds, of the interval and of what is left, as the calls state them. */
+static void alarm_report(long* out, u64 now)
+{
+	const u64 at = load64(&g_alarm_at), every = load64(&g_alarm_every);
+	const u64 left = !at ? 0 : at > now ? (at - now + 999) / 1000 : 1;   /* us */
+	out[0] = (long)(every / 1000000000u);
+	out[1] = (long)(every % 1000000000u / 1000u);
+	out[2] = (long)(left / 1000000u);
+	out[3] = (long)(left % 1000000u);
+}
+
+/* A time of the call's as nanoseconds; 0 where it is not one. */
+static int alarm_time(const long* t, u64* ns)
+{
+	if (t[0] < 0 || t[1] < 0 || t[1] >= 1000000) return 0;
+	const u64 s = (u64)t[0] < 1000000000u ? (u64)t[0] : 1000000000u;   /* thirty years */
+	*ns = s * 1000000000u + (u64)t[1] * 1000u;
+	return 1;
+}
+
+static void observe(void);
+
+/* `value' and `old' are the four words of `struct itimerval' as the system call has them. No
+ * ITIMER_VIRTUAL or ITIMER_PROF: openkal tells no processor time as it passes. */
+long __okm_sig_timer(int which, const long* value, long* old)
+{
+	if (which == ITIMER_VIRTUAL || which == ITIMER_PROF) return -ENOSYS;
+	if (which != ITIMER_REAL) return -EINVAL;
+	/* The default would end a program of the system this image is a library in. */
+	if (__okm_lent()) return -ENOSYS;
+	u64 every = 0, first = 0;
+	if (value && !(alarm_time(value, &every) && alarm_time(value + 2, &first))) return -EINVAL;
+	if (first && okm_sealing()) return -ENOSYS;
+	observe();
+	const u64 now = kal_time_monotonic();
+	if (old) alarm_report(old, now);
+	if (!value) return 0;
+	__atomic_store_n(&g_alarm_every, first ? every : 0, __ATOMIC_RELEASE);
+	__atomic_store_n(&g_alarm_at, first ? now + first : 0, __ATOMIC_RELEASE);
+	if (first) {
+		__okm_sig_live = 1;
+		struct kal_task task;
+		if (!__atomic_exchange_n(&g_timer_runs, 1, __ATOMIC_ACQ_REL)
+		    && okm_task_start(timer, 0, &task) == kal_ok)
+			(void)okm_image_hold((const void*)timer);
+	}
+	alarm_changed();
+	return 0;
+}
+
+/* A program that is replaced, and a copy of one, have no alarm. */
+void __okm_sig_alarm_drop(void)
+{
+	__atomic_store_n(&g_alarm_at, 0, __ATOMIC_RELEASE);
+	__atomic_store_n(&g_alarm_every, 0, __ATOMIC_RELEASE);
+	alarm_changed();
+}
+
 /* --- requests to end ------------------------------------------------------- */
 
 /* A request does not say which of the three it is: it is SIGINT's where that has a handler,
@@ -134,6 +242,7 @@ static int claim(kal_u32 now)
 
 static void observe(void)
 {
+	if (load64(&g_alarm_at)) alarm_due();
 	if (!g_stop || g_standing) return;
 	const kal_u32 now = __atomic_load_n(g_stop, __ATOMIC_ACQUIRE);
 	if (now == __atomic_load_n(&g_seen, __ATOMIC_ACQUIRE) || !claim(now)) return;
@@ -334,10 +443,12 @@ void __okm_sig_look(void)
 	if (__okm_sig_chld_wanted()) __okm_children_notice();
 }
 
-/* Whether waits are made in steps: a request or a child's end may come while they last. */
+/* Whether waits are made in steps: a request, a child's end or an alarm may come while they
+ * last. */
 int __okm_sig_waits(void)
 {
-	return __atomic_load_n(&g_stop, __ATOMIC_ACQUIRE) != 0 || __okm_sig_chld_handled();
+	return __atomic_load_n(&g_stop, __ATOMIC_ACQUIRE) != 0 || load64(&g_alarm_at) != 0
+	    || __okm_sig_chld_handled();
 }
 
 /* Between two steps of a wait: runs what arrived, and answers whether the wait ends with EINTR.
@@ -349,9 +460,14 @@ int __okm_sig_interrupts(int restartable)
 	return ran && (!restartable || (ran & 2));
 }
 
-/* At most `ns', and less where a child ends or a request arrives. */
+/* At most `ns', and less where a child ends, a request arrives or the alarm is due. */
 void __okm_sig_nap(kal_u64 ns)
 {
+	const u64 at = load64(&g_alarm_at);
+	if (at) {
+		const u64 now = kal_time_monotonic(), rest = at > now ? at - now : 1;
+		if (rest < ns) ns = rest;
+	}
 	if (__okm_sig_chld_wanted() && __okm_child_nap(ns)) return;
 	const kal_u32* const word = __atomic_load_n(&g_stop, __ATOMIC_ACQUIRE);
 	if (word) {
@@ -363,14 +479,15 @@ void __okm_sig_nap(kal_u64 ns)
 
 /* --- the calls ------------------------------------------------------------- */
 
-/* The signals whose handler runs: those a program causes itself here, and the three a request
- * is delivered as. The others happen to the program, and no handler could be run. */
+/* The signals whose handler runs: those a program causes itself here, the alarm's, and the
+ * three a request is delivered as. The others happen to the program, and no handler could be
+ * run: among them SIGPROF and SIGVTALRM, whose timers are not provided. */
 static int accepted(int sig)
 {
 	switch (sig) {
 	case SIGHUP: case SIGINT: case SIGTERM:
 	case SIGUSR1: case SIGUSR2: case SIGALRM: case SIGXCPU: case SIGXFSZ: case SIGURG:
-	case SIGIO: case SIGPROF: case SIGVTALRM: case SIGCHLD: case SIGPIPE: case SIGABRT:
+	case SIGIO: case SIGCHLD: case SIGPIPE: case SIGABRT:
 		return 1;
 	default:
 		return sig >= 35;   /* the real-time ones musl does not reserve */
@@ -400,7 +517,7 @@ long __okm_sig_action(int sig, const void* act_, void* old_, size_t masksize)
 			if (sig == SIGPIPE && __okm_lent()) return -ENOSYS;
 		} else if (BIT(sig) & REQUESTS) {
 			if (!take_requests()) return -ENOSYS;
-		} else if (!accepted(sig)) {
+		} else if (!accepted(sig) && !(h == (uintptr_t)SIG_IGN && (sig == SIGPROF || sig == SIGVTALRM))) {
 			return -ENOSYS;
 		}
 		struct disposition now = { h, act->flags, 0, 0 };
@@ -593,6 +710,8 @@ void __okm_sig_forked(void)
 	g_pending = 0;
 	g_awaited = 0;
 	g_standing = 0;
+	g_timer_runs = 0;
+	__okm_sig_alarm_drop();
 	if (g_stop) {
 		g_seen = *g_stop;
 		g_copied = g_seen != 0;

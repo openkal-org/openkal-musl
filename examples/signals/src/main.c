@@ -26,6 +26,7 @@
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -38,6 +39,20 @@ extern char** environ;
 #define OURS 0
 #else
 #define OURS 1
+#endif
+
+/* On Linux the program counts, in the implementation's place, how often the clock is read
+ * (mcpp.toml, `--wrap'). */
+#ifdef COUNTS_CLOCK
+#include <openkal/time.h>
+static volatile long g_clock_reads;
+kal_duration __real_kal_time_monotonic(void);
+kal_duration __wrap_kal_time_monotonic(void);
+kal_duration __wrap_kal_time_monotonic(void)
+{
+	g_clock_reads++;
+	return __real_kal_time_monotonic();
+}
 #endif
 
 static int failures;
@@ -494,6 +509,19 @@ static int mode(const char* what)
 		while (!g_count && now() - start < 5) pause_ms(20);
 		return g_count == 1 && g_signal == SIGHUP ? 5 : 6;
 	}
+	if (!strcmp(what, "--alarm-computing")) {
+		if (write(1, "ready\n", 6) != 6) return 2;
+		alarm(1);
+		for (volatile unsigned long long i = 0; i < 20000000000ull; i++) { }
+		return 9;
+	}
+	if (!strcmp(what, "--alarm-reading")) {
+		int ends[2];
+		if (write(1, "ready\n", 6) != 6 || pipe(ends)) return 2;
+		alarm(1);
+		char byte;
+		return read(ends[0], &byte, 1) == 0 ? 8 : 9;
+	}
 	if (!strcmp(what, "--pipe")) {
 		signal(SIGPIPE, SIG_DFL);
 		int ends[2];
@@ -548,6 +576,113 @@ static void endings(const char* self)
 	s = ended(self, "--pipe", 0);
 	check(WIFSIGNALED(s) ? WTERMSIG(s) == SIGPIPE : WEXITSTATUS(s) == 128 + SIGPIPE,
 	      "with SIGPIPE at its default a write nobody reads ends the program");
+}
+
+/* --- the alarm -------------------------------------------------------------- */
+
+/* The calls a program makes all the time, and how often the clock was read for them. */
+static void clock_untouched(const char* what)
+{
+#ifdef COUNTS_CLOCK
+	int ends[2];
+	if (pipe(ends)) { check(0, "a pipe"); return; }
+	struct stat s;
+	char byte = 'x';
+	int ok = 1;
+	const long before = g_clock_reads;
+	for (int i = 0; i < 1000; i++)
+		ok = ok && write(ends[1], &byte, 1) == 1 && read(ends[0], &byte, 1) == 1 && fstat(ends[0], &s) == 0;
+	const long reads = g_clock_reads - before;
+	close(ends[0]);
+	close(ends[1]);
+	check(ok && reads == 0, what);
+#else
+	(void)what;
+#endif
+}
+
+static double elapsed_since(double start) { return now() - start; }
+
+static void alarms(const char* self)
+{
+	check(alarm(0) == 0, "no alarm is set at the start");
+
+	int ends[2];
+	if (pipe(ends)) { check(0, "a pipe"); return; }
+	set(SIGALRM, count, 0);
+	g_count = 0;
+	double start = now();
+	alarm(1);
+	char byte;
+	errno = 0;
+	check(read(ends[0], &byte, 1) == -1 && errno == EINTR && g_count == 1 && g_signal == SIGALRM
+	      && elapsed_since(start) > 0.9 && elapsed_since(start) < 3, "alarm(1) ends a blocked read with EINTR");
+	close(ends[0]);
+	close(ends[1]);
+
+	const struct timespec three = { 3, 0 };
+	struct timespec left = { 0, 0 };
+	g_count = 0;
+	alarm(1);
+	errno = 0;
+	check(nanosleep(&three, &left) == -1 && errno == EINTR && g_count == 1
+	      && left.tv_sec >= 1 && left.tv_sec <= 2, "and a sleep, which says what was left");
+
+	g_count = 0;
+	alarm(5);
+	check(alarm(9) == 5, "alarm answers what was left of the one before");
+	pause_ms(1100);
+	const unsigned rest = alarm(0);
+	check(rest >= 7 && rest <= 8 && alarm(0) == 0 && g_count == 0, "and alarm(0) what was left, and sets none");
+
+	struct itimerval every = { { 0, 200000 }, { 0, 200000 } }, seen = { { 0, 0 }, { 0, 0 } };
+	g_count = 0;
+	check(setitimer(ITIMER_REAL, &every, 0) == 0 && getitimer(ITIMER_REAL, &seen) == 0
+	      && seen.it_interval.tv_usec == 200000 && seen.it_value.tv_sec == 0 && seen.it_value.tv_usec <= 200000
+	      && seen.it_value.tv_usec > 0, "an interval timer is set and read back");
+	start = now();
+	while (elapsed_since(start) < 1.1) {
+		const struct timespec t = { 0, 500000000 };
+		nanosleep(&t, 0);
+	}
+	const int fired = g_count;
+	struct itimerval none = { { 0, 0 }, { 0, 0 } };
+	check(setitimer(ITIMER_REAL, &none, &seen) == 0 && seen.it_interval.tv_usec == 200000,
+	      "and stopped, answering what it was");
+	check(fired >= 3 && fired <= 6, "it fired at least three times in a second, at 200 ms");
+	g_count = 0;
+	pause_ms(400);
+	check(g_count == 0, "and not after it was stopped");
+
+	/* A copy has none. */
+	{
+		alarm(30);
+		const pid_t copy = fork();
+		if (copy == 0) _exit(alarm(0) == 0 ? 0 : 1);
+		int status = -1;
+		if (copy > 0) waitpid(copy, &status, 0);
+		check(copy > 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0 && alarm(0) > 0,
+		      "a copy of the program has no alarm, and the program keeps its own");
+	}
+
+	errno = 0;
+	if (OURS) check(set(SIGVTALRM, count, 0) == -1 && errno == ENOSYS && set(SIGPROF, count, 0) == -1
+	                && signal(SIGPROF, SIG_IGN) != SIG_ERR && raise(SIGPROF) == 0,
+	                "no handler for SIGVTALRM or SIGPROF, which no timer raises; they may be ignored");
+	errno = 0;
+	if (OURS) check(setitimer(ITIMER_VIRTUAL, &every, 0) == -1 && errno == ENOSYS
+	                && setitimer(ITIMER_PROF, &every, 0) == -1 && errno == ENOSYS,
+	                "and there is no ITIMER_VIRTUAL or ITIMER_PROF");
+	set(SIGALRM, SIG_DFL, 0);
+
+	const char* modes[2] = { "--alarm-computing", "--alarm-reading" };
+	for (int i = 0; i < 2; i++) {
+		const int s = ended(self, modes[i], 0);
+		if (s == -2) break;
+		check(OURS ? WIFEXITED(s) && WEXITSTATUS(s) == 128 + SIGALRM : WIFSIGNALED(s) && WTERMSIG(s) == SIGALRM,
+		      i ? "an alarm nothing handles ends a program that waits"
+		        : "and one that computes and calls nothing");
+	}
 }
 
 /* --- the other answers ----------------------------------------------------- */
@@ -684,10 +819,15 @@ int main(int argc, char** argv)
 	printf("-- openkal-musl signals --\n");
 
 	/* Before anything is installed: a copy starts with nothing taken over. */
+	clock_untouched("a program with no alarm and no handler reads no clock at its calls");
+	set(SIGUSR1, count, 0);
+	clock_untouched("nor one with a handler");
 	modes();
 	memory();
 	itself();
 	children();
+	alarms(argv[0]);
+	clock_untouched("nor one whose alarm is over");
 	endings(argv[0]);
 	requests();
 	starting();

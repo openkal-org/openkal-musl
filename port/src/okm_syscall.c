@@ -3186,6 +3186,7 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 		const int at_terminal = stream_of(0, &input) == 0
 			&& (kal_stream_props((struct kal_stream){ input }) & KAL_STREAM_PROP_INTERACTIVE) != 0;
 		__okm_close_all_for_exec();
+		__okm_sig_alarm_drop();
 
 		int st = 0;
 		if (kal_timeout_wait_process && (__okm_sig_stand_for() | __okm_sig_reaps())) {
@@ -3758,6 +3759,11 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 		__okm_sig_deliver();
 		return r;
 	}
+	/* `alarm' and `ualarm' are `setitimer' here. */
+#ifdef SYS_setitimer
+	case SYS_setitimer: return __okm_sig_timer((int)a1, (const long*)a2, (long*)a3);
+	case SYS_getitimer: return __okm_sig_timer((int)a1, 0, (long*)a2);
+#endif
 	case SYS_rt_sigaction:
 		return __okm_sig_action((int)a1, (const void*)a2, (void*)a3, (size_t)a4);
 	case SYS_rt_sigpending:

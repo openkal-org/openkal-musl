@@ -27,6 +27,12 @@ main = "src/main.c"
 [build]
 cxx_runtime = "host-coupled"
 
+# On Linux the program states the clock in the implementation's place, to count how often it
+# is read.
+[target.'cfg(os = "linux")'.build]
+ldflags = ["-Wl,--wrap=kal_time_monotonic"]
+defines = ["COUNTS_CLOCK=1"]
+
 # The image form: the platform states everything an image needs but its C
 # library, which is this package, here by path. A C program has no C++
 # run-time, and this package's own feature `image-builtins' is the compiler's

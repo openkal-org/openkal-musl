@@ -302,7 +302,7 @@ lesser of the two, and the row returns when the schema carries `targets`.
 
 | Absent | What a program observes | Why |
 | --- | --- | --- |
-| handlers for what happens to a program | `sigaction` with a handler reports `ENOSYS` for `SIGSEGV`, `SIGBUS`, `SIGFPE`, `SIGILL`, `SIGTRAP`, `SIGSYS`, `SIGQUIT`, `SIGTSTP`, `SIGTTIN`, `SIGTTOU`, `SIGCONT` and `SIGWINCH`, and `SIG_IGN` for them as well; `SIGKILL` and `SIGSTOP` are `EINVAL`. The signals a handler can be installed for, and when it runs, are in [Signals](#signals) | these are events that happen to the program, and openkal reports none of them to it. A handler that was accepted and could never run would be silently wrong. |
+| handlers for what happens to a program | `sigaction` with a handler reports `ENOSYS` for `SIGSEGV`, `SIGBUS`, `SIGFPE`, `SIGILL`, `SIGTRAP`, `SIGSYS`, `SIGQUIT`, `SIGTSTP`, `SIGTTIN`, `SIGTTOU`, `SIGCONT` and `SIGWINCH`, and `SIG_IGN` for them as well; for `SIGPROF` and `SIGVTALRM`, whose timers are not provided, a handler alone; `SIGKILL` and `SIGSTOP` are `EINVAL`. The signals a handler can be installed for, and when it runs, are in [Signals](#signals) | these are events that happen to the program, and openkal reports none of them to it. A handler that was accepted and could never run would be silently wrong. |
 | a terminal's whole state | `tcgetattr` and `tcsetattr` carry line assembly, the echo, whether the environment reserves keystrokes, and **since 0.21.0 whether it alters what is typed** — the four positions openkal names. **`ICRNL`, `INLCR`, `IGNCR` and `ISTRIP` are one position** (`KAL_TERM_PASS_INPUT`, openkal 0.16): `cfmakeraw` clears all four, and the return key then arrives as `0x0d` and Ctrl+J as `0x0a`, as on the system's own C library; a program that leaves `ICRNL` on gets `0x0a` for both, as there too (mcpplibs/openkal#48). In raw mode without echo, a program that keeps `ICRNL` (or `ISTRIP`) is given that rewriting by this port rather than by the environment beneath, because the environments alter input differently when left to it — two rewrite the return key into a line feed, and the third delivers the return key unchanged and consumes Ctrl+J — and deliver the same bytes only when asked for none. Raw mode therefore reads the same bytes on every system, and on Windows the arrow and function keys arrive as the escape sequences a Unix terminal sends. **Since 0.16.0 they reach the terminal**: `TCGETS`, `TCSETS`/`TCSETSW`/`TCSETSF` and `TIOCGWINSZ` are performed through `openkal.terminal`, so `cfmakeraw` followed by `tcsetattr` puts the terminal into raw mode and the interrupt keystroke arrives as the byte `0x03`. What a program cannot change is everything the structure carries that openkal does not name: output post-processing (`OPOST`), the line speed, the control characters, `VMIN`/`VTIME`, and the draining the `W` and `F` forms ask for. A `tcsetattr` that alters one of them is accepted and that part has no effect --- measurably: a program in raw mode that writes a newline still gets a carriage return before it, where the same program above the system's own C library does not; `tcgetattr` reports the composition port/src/okm_syscall.c states | openkal's mode word has three positions and `struct termios` has four flag words and twenty characters. The three are the ones a program needs in order to read keystrokes; the rest are either the terminal's own (the speed, the characters) or output-side, and openkal names none of them. Until 0.16.0 `TCGETS` and `TIOCGWINSZ` reported success and wrote nothing into the caller's structure while `TCSETS` was refused, which is mcpplibs/openkal-musl#36. A program that wants a read to give up asks `kal_timeout_read`, which is where openkal states a bound upon waiting. |
 | ~~a thread's stack size~~ | **honoured since 0.21.0** — `pthread_attr_setstacksize` gives the thread at least that size, and a thread that asks for nothing has 8 MiB, as above the host's own C library. **`pthread_attr_setstack` is refused**: `pthread_create` reports `EINVAL` | openkal 0.16 carries a least size (`kal_task_start_sized`) and the port passes the size musl recorded. Until 0.21.0 every thread ran on 256 KiB whatever it asked for, and the size asked for was mapped for a thread that never ran on it and committed in full: a thread asked to have 1 GiB raised the resident size by 1 GiB (mcpplibs/openkal-musl#48). A stack the caller supplies cannot be honoured, because the implementation beneath allocates the stack itself, and running the thread elsewhere while reporting success would give a program that keeps records of its region a region the thread never stood on. musl/PATCHES.md records the five lines of `pthread_create` this changed; `examples/stack-size` observes each. |
 | ~~a stack's bounds~~ | **answered since 0.20.0** — `pthread_getattr_np` reports the region the CALLING thread is on, and refuses (`ENOSYS`) for any other thread | openkal 0.15 states where a running context stands (`kal_task_stack`), and the port answers from it. What musl computed was wrong in both directions: for the main thread it began at the auxiliary vector, which here is a static array, and for a thread it named the mapping `pthread_create` allocated, which `kal_task_start` supplies the stack instead of. The refusal remains for another thread, because a context can only be asked about itself — never a range composed for one this port cannot see. |
@@ -431,8 +431,8 @@ own refusal as `ENOSPC`: a compiler given 520 defines could not be started
 ## Signals
 
 openkal delivers no signal: nothing interrupts a running program. It reports how many
-requests to end the program have arrived (`kal_process_stop_requested`), and a program
-causes some signals itself. Since 0.32.4 the disposition of every signal and the mask of
+requests to end the program have arrived (`kal_process_stop_requested`), it has a clock,
+and a program causes some signals itself. Since 0.32.4 the disposition of every signal and the mask of
 every thread are kept here, `sigaction`, `sigprocmask`, `sigpending` and `sigaltstack`
 answer from them, and a handler runs **where the program calls this library**.
 
@@ -443,10 +443,19 @@ answer from them, and a handler runs **where the program calls this library**.
 | `SIGINT`, `SIGTERM`, `SIGHUP` | a request to end. Accepted where the implementation beneath reports requests; elsewhere `ENOSYS` |
 | `SIGCHLD` | a program this one started has ended |
 | `SIGPIPE` | a write whose far end is gone. Ignored from the start |
-| `SIGUSR1`, `SIGUSR2`, `SIGALRM`, `SIGXCPU`, `SIGXFSZ`, `SIGURG`, `SIGIO`, `SIGPROF`, `SIGVTALRM`, `SIGABRT`, 35 and above | the program: `raise`, `kill` of itself, `pthread_kill` of the calling thread |
+| `SIGALRM` | `alarm`, `ualarm`, `setitimer(ITIMER_REAL)`, and the program as below |
+| `SIGUSR1`, `SIGUSR2`, `SIGXCPU`, `SIGXFSZ`, `SIGURG`, `SIGIO`, `SIGABRT`, 35 and above | the program: `raise`, `kill` of itself, `pthread_kill` of the calling thread |
 
-No timer raises `SIGALRM`, `SIGPROF` or `SIGVTALRM`: `alarm` and `setitimer` are not
-provided, and `alarm` has no way to say so.
+**The alarm** (since 0.32.4) is a deadline on the monotonic clock, looked at where requests
+are, so it is as exact as a step, fifty milliseconds. Where `SIGALRM` is `SIG_DFL` and not
+blocked, the program ends with status 142 as the deadline passes, also while it computes:
+an exit status, and not the end by a signal a parent reads elsewhere. An interval timer
+sets the next deadline as one is taken. A thread that was already blocked when another set
+the alarm runs no handler until it returns. A copy made by `fork` has no alarm, and
+`execve` drops it: the program that takes this one's place is told nothing. `ITIMER_VIRTUAL`
+and `ITIMER_PROF` report `ENOSYS`, for openkal tells no processor time as it passes, and
+POSIX timers (`timer_create`) are not provided. In an image that is a library in a program
+of the system, `setitimer` reports `ENOSYS`.
 
 **The rule for a request.** The first handler, or `SIG_IGN`, for one of `SIGINT`,
 `SIGTERM` and `SIGHUP` takes the requests over, for the rest of the program's life. A
@@ -467,8 +476,8 @@ has no room, `accept`, `recv`, `connect`, `poll`, `select`, `nanosleep`, `sigsus
 the handler and goes on. A handler may leave by `siglongjmp`. A thread that computes and
 calls nothing runs no handler until it calls.
 
-**What a wait costs.** A program that installs none of this waits as before. Once requests
-are taken over, or `SIGCHLD` has a handler, a wait is made in steps of at most 50 ms, and a
+**What a wait costs.** A program that installs none of this waits as before, and reads no
+clock for it. Once requests are taken over, an alarm is set or `SIGCHLD` has a handler, a wait is made in steps of at most 50 ms, and a
 blocked thread wakes about twenty times a second. A `connect` is made by a thread of its
 own while the caller waits; a caller that a handler sends away abandons the attempt.
 
