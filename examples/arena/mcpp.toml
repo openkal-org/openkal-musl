@@ -1,0 +1,15 @@
+[package]
+name    = "arena"
+version = "0.1.0"
+
+[dependencies]
+openkal-musl = { path = "../.." }
+
+[targets.arena]
+kind = "bin"
+main = "src/main.c"
+
+[build]
+cxx_runtime = "host-coupled"
+# The program states the machine's memory in the implementation's place (Linux).
+ldflags = ["-Wl,--wrap=kal_memory_info"]

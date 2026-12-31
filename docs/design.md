@@ -717,6 +717,7 @@ file.
 | --- | --- |
 | `examples/posix` | 32 observations, each written so that it can fail |
 | `examples/signals` | what a program is told about signals, from itself, from its children and from a request sent to it, each answer as the same program gets it on Linux |
+| `examples/arena` | the allocator's first reservation where the machine has little memory |
 | `examples/net` | 64 over sockets, ports, datagrams and readiness, on the loopback address |
 | `examples/subprocess` | 22 observations: another program started five ways, where its output went in each of them, how an abnormal end is reported, and three refusals checked as refusals |
 | `examples/identifiers` | three names a program above this library may use, asserted by compiling |

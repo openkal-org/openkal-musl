@@ -664,12 +664,17 @@ flags = [
 # instead (spelled as mimalloc spells it, `(1)'). MI_PROFILE=0: mimalloc's own
 # heap profiler writes files through a system's loader and module list, and a
 # program measured on openkal is measured by okprof (openkal-image).
+# MI_FREE_USE_PAGEMAP (0.33.0): `free' finds a block's page in mimalloc's page
+# map and not by the address of a 256 MiB boundary, so an arena is aligned to a
+# slice (64 KiB). Where memory is one growing region (WebAssembly) the first
+# arena otherwise lay at 256 MiB or above.
 # `defines' is not carried to a consumer.
 defines = [
   "MI_TLS_MODEL_PTHREADS=1",
   "MI_NO_THREAD_POINTER=(1)",
   "MI_PRIM_THREAD_ID()=((mi_thread_id_t)pthread_self())",
   "MI_PROFILE=0",
+  "MI_FREE_USE_PAGEMAP=1",
 ]
 
 include_dirs = [

@@ -404,15 +404,33 @@ static void okm_malloc_preference(void)
 	}
 }
 
-/* AN ARENA'S SIZE, IN KiB (0.29.6). With regions, mimalloc's own: a gibibyte
- * reserved and backed part by part. Without them memory is `kal_alloc' and is
- * backed whole at once, which is a firmware's pool on a machine of some hundred
- * mebibytes: an arena is then 16 MiB (mimalloc takes a quarter of it, 4 MiB,
- * where it cannot reserve without backing, arena.c) and grows as mimalloc grows
- * it, by doubling every eighth arena. */
+extern __typeof(kal_memory_info) kal_memory_info __attribute__((__weak__));
+
+/* AN ARENA'S SIZE, IN KiB. With regions, addresses reserved and backed part by
+ * part: an eighth of the memory this program may use (0.33.0, `kal_memory_info'),
+ * in units of the smallest arena mimalloc admits and at most its own gibibyte,
+ * which is also taken where nothing is told. A gibibyte at once was more than a
+ * small machine or a 4 GiB WebAssembly memory has to spare. What mimalloc
+ * reserves is at least 64 MiB, the request and room for its records, and is
+ * aligned to a slice, 64 KiB (MI_FREE_USE_PAGEMAP, mcpp.toml).
+ *
+ * Without regions memory is `kal_alloc' and is backed whole at once, which is a
+ * firmware's pool on a machine of some hundred mebibytes: an arena is then
+ * 16 MiB (mimalloc takes a quarter of it, 4 MiB, where it cannot reserve
+ * without backing, arena.c; 0.29.6). Arenas grow as mimalloc grows them, by
+ * doubling every eighth. */
 static long okm_arena_reserve(void)
 {
-	return regions() ? 1024 * 1024 : 16 * 1024;
+	if (!regions()) return 16 * 1024;
+	const kal_u64 most = 1024 * 1024, least = MI_ARENA_MIN_SIZE / MI_KiB;
+	kal_u64 kib = most;
+	struct kal_memory_status status = { .self_size = sizeof status };
+	if (kal_memory_info && kal_memory_info(&status) == kal_ok && (status.present & KAL_MSTATUS_TOTAL)) {
+		kib = status.total_bytes / 8 / 1024 / least * least;
+		if (kib > most) kib = most;
+		if (kib < least) kib = least;
+	}
+	return (long)kib;
 }
 
 static void begins(void)
