@@ -211,6 +211,7 @@ void okm_map_leave(void);                /* every one of them (okm_region.c) */
 long okm_region_map(size_t len);
 int  okm_region_unmap(void* addr, size_t len, long* result);
 int  okm_region_advise(void* addr, size_t len, int advice, long* result);
+int  okm_region_open(void* addr, size_t len, long* result);
 int  okm_fd_bind(int fd, int kind, kal_uintptr stream,
                  struct kal_file file, struct kal_dir dir, int flags);
 int  okm_fd_dup(int fd, int newfd, int cloexec); /* newfd < 0: lowest free     */

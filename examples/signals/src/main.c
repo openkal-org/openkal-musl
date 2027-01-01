@@ -196,8 +196,11 @@ static void itself(void)
 		check(!sigismember(&held, SIGUSR2), "a handler left by siglongjmp leaves the mask as sigsetjmp saved it");
 	}
 
-	stack_t alternate;
-	check(sigaltstack(0, &alternate) == 0 && alternate.ss_flags == SS_DISABLE, "no alternate stack is installed");
+	stack_t alternate = { 0 };
+	errno = 0;
+	if (OURS) check(sigaltstack(0, &alternate) == -1 && errno == ENOSYS && alternate.ss_flags == 0,
+	                "there is no alternate stack to ask about");
+	else check(sigaltstack(0, &alternate) == 0 && alternate.ss_flags == SS_DISABLE, "no alternate stack is installed");
 
 	errno = 0;
 	check(set(SIGKILL, count, 0) == -1 && errno == EINVAL, "no handler for SIGKILL: EINVAL");
@@ -715,7 +718,13 @@ static void memory(void)
 	errno = 0;
 	if (OURS) check(mprotect(q, 65536, PROT_READ | PROT_EXEC) == -1 && errno == EACCES,
 	                "and it cannot be made to run");
+	errno = 0;
+	if (OURS) check(mprotect(q, 4096, PROT_NONE) == -1 && errno == ENOSYS, "a guard page is not claimed");
 	munmap(q, 65536);
+	unsigned char* const m = mmap(0, 65536, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	check(m != MAP_FAILED && mprotect(m, 65536, PROT_READ | PROT_WRITE) == 0 && m[7] == 0 && (m[7] = 5) == 5,
+	      "memory that was reserved is opened");
+	munmap(m, 65536);
 }
 
 static volatile sig_atomic_t g_forked;

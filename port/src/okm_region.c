@@ -225,3 +225,21 @@ int okm_region_advise(void* addr, size_t len, int advice, long* result)
 	*result = e == kal_ok ? 0 : -okm_errno(e);
 	return 1;
 }
+
+/* A MAPPING MADE HERE IS READ AND WRITTEN, whatever protection was asked for, so a program that
+ * reserved with PROT_NONE and opens a part is told the truth (0.32.5). The opposite is not had: an
+ * access to a part whose backing was returned is undefined (openkal's region.h), on two systems of
+ * three nothing catches one, and a guard page that is none is not claimed (okm_syscall.c). */
+int okm_region_open(void* addr, size_t len, long* result)
+{
+	if (!have()) return 0;
+	const size_t g = grain();
+	const uintptr_t a = (uintptr_t)addr;
+	okm_mutex_lock(&g_lock, OKM_STAT_FUTEX_WAITS);
+	const long i = find(a);
+	const struct range r = i >= 0 ? g_ranges[i] : (struct range){ 0, 0 };
+	okm_mutex_unlock(&g_lock);
+	if (i < 0) return 0;
+	*result = a & (g - 1) ? -EINVAL : len > r.base + r.size - a ? -ENOMEM : 0;
+	return 1;
+}

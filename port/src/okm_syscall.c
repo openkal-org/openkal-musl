@@ -2913,7 +2913,12 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 		 * page when the call reports ENOSYS --- so the honest answer is also
 		 * the one the caller is prepared for. A request to make memory run is refused as
 		 * `mmap' refuses it, for a program that falls back on it (a JIT). */
-		return ((int)a3 & PROT_EXEC) ? -EACCES : -ENOSYS;
+		if ((int)a3 & PROT_EXEC) return -EACCES;
+		if ((int)a3 == (PROT_READ | PROT_WRITE)) {
+			long r = 0;
+			if (okm_region_open((void*)a1, (size_t)a2, &r)) return r;
+		}
+		return -ENOSYS;
 	/* MADV_FREE and MADV_DONTNEED of a mapping this library reserved are taken
 	 * (okm_region.c). Other advice, and advice about memory that is not such a
 	 * mapping, is accepted and not taken: advice that is not taken is still
@@ -3837,13 +3842,13 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 	}
 #ifdef SYS_sigaltstack
 	/* A handler runs on the stack of the context it interrupts, so an alternate stack cannot be
-	 * installed; asked for, none is. */
+	 * installed, and who asks about one is told that there is no such thing (0.32.5). From 0.32.4
+	 * the enquiry answered that none was installed, which a program reads as an invitation: Rust's
+	 * start then maps one, asks for a guard page below it and ends where it has none, before
+	 * `main'. To have none is granted. */
 	case SYS_sigaltstack: {
 		const stack_t* const want = (const void*)a1;
-		stack_t* const old = (void*)a2;
-		if (want && !(want->ss_flags & SS_DISABLE)) return -ENOSYS;
-		if (old) *old = (stack_t){ .ss_flags = SS_DISABLE };
-		return 0;
+		return want && (want->ss_flags & SS_DISABLE) && !a2 ? 0 : -ENOSYS;
 	}
 #endif
 	case SYS_rt_sigreturn: return -ENOSYS;
