@@ -18,6 +18,8 @@ What a shell and its jobs, Rust's standard library and libuv asked and were refu
 - **A wait upon a word of another value answers `EAGAIN`**, where it answered as if woken, and one with a bound of nothing `ETIMEDOUT`,
   where it waited without a bound.
 - **`socketpair(AF_UNIX, SOCK_STREAM)`** gives two connected sockets (`kal_conn_pair`). They have no name, and no descriptor crosses them.
+- **A handler for `SIGTSTP`, `SIGTTIN`, `SIGTTOU` and `SIGCONT` is accepted**, and runs where the program raises the signal. xz sets one beside
+  those for its end, and ended where it was refused.
 - **`getgroups`** answers the one group `getgid` does. It answered `ENOSYS`, at which `id` ended.
 - **`ioctl(FIONBIO)`** sets and clears `O_NONBLOCK` of any descriptor.
 - **A directory is read again.** `rewinddir`, `seekdir` and `telldir` work, and `lseek` of a directory takes 0 and what `telldir` gave. It

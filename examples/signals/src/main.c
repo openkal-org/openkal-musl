@@ -212,8 +212,16 @@ static void itself(void)
 		errno = 0;
 		check(signal(SIGQUIT, SIG_IGN) == SIG_ERR && errno == ENOSYS, "and SIGQUIT cannot be ignored");
 		check(sigaction(SIGPIPE, 0, &was) == 0 && was.sa_handler == SIG_IGN, "SIGPIPE is ignored from the start");
+		errno = 0;
+		check(raise(SIGTSTP) != 0 && errno == ENOSYS && raise(SIGCONT) == 0, "a program is not stopped, and goes on");
 	}
 	check(signal(SIGPIPE, SIG_IGN) != SIG_ERR, "SIGPIPE may be ignored");
+	g_count = 0;
+	check(set(SIGTSTP, count, 0) == 0 && set(SIGTTIN, count, 0) == 0 && set(SIGTTOU, count, 0) == 0 && set(SIGCONT, count, 0) == 0
+	      && raise(SIGTSTP) == 0 && raise(SIGCONT) == 0 && g_count == 2, "a handler for a stop is accepted, and runs where the program raises it");
+	signal(SIGTSTP, SIG_IGN);
+	check(raise(SIGTSTP) == 0 && g_count == 2, "and one that is ignored does nothing");
+	signal(SIGTSTP, SIG_DFL), signal(SIGTTIN, SIG_DFL), signal(SIGTTOU, SIG_DFL), signal(SIGCONT, SIG_DFL);
 
 	int ends[2];
 	check(pipe(ends) == 0, "a pipe");

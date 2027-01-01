@@ -488,6 +488,11 @@ static int accepted(int sig)
 	case SIGHUP: case SIGINT: case SIGTERM:
 	case SIGUSR1: case SIGUSR2: case SIGALRM: case SIGXCPU: case SIGXFSZ: case SIGURG:
 	case SIGIO: case SIGCHLD: case SIGPIPE: case SIGABRT:
+	/* The stops a terminal makes, and the going on (0.32.5). A program without job control, as one
+	 * under `nohup' or of a group nobody leads, has its handler accepted elsewhere too and is never
+	 * told; what it raises itself runs here. xz sets one beside five others and ends where any is
+	 * refused. */
+	case SIGTSTP: case SIGTTIN: case SIGTTOU: case SIGCONT:
 		return 1;
 	default:
 		return sig >= 35;   /* the real-time ones musl does not reserve */
@@ -683,8 +688,12 @@ long __okm_sig_send(int sig, int tid, int code)
 	if (sig < 0 || sig >= _NSIG) return -EINVAL;
 	if (sig >= 32 && sig <= 34) return -ENOSYS;   /* musl's own: SIGCANCEL and its like */
 	switch (sig) {
-	/* openkal has no operation that stops a program and lets another resume it. */
-	case SIGSTOP: case SIGTSTP: case SIGTTIN: case SIGTTOU: case SIGCONT:
+	/* openkal has no operation that stops a program and lets another resume it: of these a handler
+	 * runs, and no default. */
+	case SIGTSTP: case SIGTTIN: case SIGTTOU:
+		if (handler_of(sig) != (uintptr_t)SIG_DFL) break;
+		__attribute__((__fallthrough__));
+	case SIGSTOP:
 		return -ENOSYS;
 	case SIGKILL:
 		kal_exit(128 + SIGKILL);
