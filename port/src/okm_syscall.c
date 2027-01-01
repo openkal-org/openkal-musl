@@ -2782,6 +2782,14 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 	case SYS_ioctl: {
 		struct okm_desc* d = okm_desc_of((int)a1);
 		if (!d) return -EBADF;
+		/* Not to wait, said of any descriptor in the older way: the flag F_SETFL sets (0.32.5). */
+		if ((unsigned long)a2 == FIONBIO) {
+			if (!a3) return -EFAULT;
+			const int on = *(const int*)a3 != 0;
+			if (on && !(d->flags & O_NONBLOCK) && !okm_can_bound()) return -ENOSYS;
+			d->flags = (d->flags & ~O_NONBLOCK) | (on ? O_NONBLOCK : 0);
+			return 0;
+		}
 		if (d->kind == OKM_STREAM || d->kind == OKM_CHANNEL || d->kind == OKM_FILE) {
 			struct kal_stream s; s.h = d->stream;
 			const int interactive =
@@ -2991,6 +2999,25 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 		if (a4 && (op == 0 /* FUTEX_WAIT */ || op == 9 /* FUTEX_WAIT_BITSET */)) {
 			bound = okm_time_in((const void*)a4, 0, okm_wide(n));
 			arg = &bound;
+		}
+		/* THE FORMS WITH A MASK (0.32.5), by which Rust's standard library waits for every
+		 * lock, `thread::park' and `Once', with a mask of all ones. Two things differ: the
+		 * bound is a time of day or of the monotonic clock and not a length, and a wake
+		 * names some of the waiters. openkal's waiters have no mask; a wake with one wakes
+		 * them all, and a waiter that it was not for looks at its word again, as it has to
+		 * after any wake. */
+		if (op == 9 || op == 10 /* FUTEX_WAKE_BITSET */) {
+			const unsigned mask = (unsigned)a6;
+			if (!mask) return -EINVAL;
+			if (op == 10) return __okm_futex((const int*)a1, 1 /* FUTEX_WAKE */, mask == ~0u ? (int)a3 : -1, 0);
+			if (a4) {
+				const kal_u64 until = bound.tv_sec < 0 ? 0 : (kal_u64)bound.tv_sec * 1000000000u + (kal_u64)bound.tv_nsec;
+				const kal_u64 now = ((int)a2 & 256 /* FUTEX_CLOCK_REALTIME */) ? kal_time_wall() : kal_time_monotonic();
+				const kal_u64 left = until > now ? until - now : 0;
+				bound.tv_sec = (time_t)(left / 1000000000u);
+				bound.tv_nsec = (long)(left % 1000000000u);
+			}
+			return __okm_futex((const int*)a1, 0 /* FUTEX_WAIT */, (int)a3, arg);
 		}
 		return __okm_futex((const int*)a1, (int)a2, (int)a3, arg);
 	}
@@ -3328,6 +3355,7 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 	/* Every one of these is okm_net.c's, which holds the whole of the deferral
 	 * that BSD's `socket' and openkal's `kal_conn_open' differ by. */
 	case SYS_socket:  return okm_sock_open((int)a1, (int)a2, (int)a3);
+	case SYS_socketpair: return okm_sock_pair((int)a1, (int)a2, (int)a3, (int*)a4);
 	case SYS_bind:    return okm_sock_bind((int)a1, (const void*)a2, (unsigned)a3);
 	case SYS_listen:  return okm_sock_listen((int)a1, (int)a2);
 #ifdef SYS_accept

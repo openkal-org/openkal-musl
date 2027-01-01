@@ -27,7 +27,6 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
-#include <sys/utsname.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -764,14 +763,25 @@ static void starting(void)
 		check(OURS && errno == ENOSYS, "there is no fork here (ENOSYS)");
 	}
 
-	/* IN AN IMAGE THE RUNNER TAKES THE REQUESTS AND GIVES THE IMAGE A WORD OF ITS OWN, which a
-	 * task of the runner sets; a copy made by `fork' has no such task and is told nothing
-	 * (openkal-image, "When the program is asked to end"). */
-	struct utsname system_name;
-	if (uname(&system_name) == 0 && !strcmp(system_name.sysname, "openkal")) {
-		printf("skip: a copy of an image is told of no request\n");
-		return;
+	/* A copy has taken no request over: one ends it, whatever the program did with its own, and however
+	 * early it comes. In an image this is so since okrun 0.10.11 (openkal-linux 0.28.19). */
+	set(SIGTERM, SIG_DFL, 0);
+	int ended_so = 0;
+	for (int i = 0; i < 40; i++) {
+		const pid_t one = fork();
+		if (one == 0) {
+			if (i % 2) for (const double until = now() + 5; now() < until;) { }
+			sleep(5);
+			_exit(3);
+		}
+		if (one < 0) break;
+		if (i % 4 > 1) pause_ms(5);
+		kill(one, SIGTERM);
+		if (waitpid(one, &status, 0) == one
+		    && (WIFSIGNALED(status) ? WTERMSIG(status) == SIGTERM : WEXITSTATUS(status) == 128 + SIGTERM)) ended_so++;
+		else break;
 	}
+	check(copy < 0 || ended_so == 40, "a request ends a copy of the program, at once or later");
 
 	/* A copy starts with nothing pending and its own requests. */
 	set(SIGTERM, count, 0);

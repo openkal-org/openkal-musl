@@ -56,6 +56,49 @@ static void *cv_waiter(void *p) {
 	return p;
 }
 
+/* THE REQUESTS A PROGRAM MAKES OF A WORD ITSELF (0.32.5), as Rust's standard library does for every lock: a wait
+ * with a mask and a time of a clock, and the reason a wait did not begin. */
+static int word;
+static long futex(int op, int value, const struct timespec *until, unsigned mask) {
+	return syscall(SYS_futex, &word, op | 128, value, until, 0, mask);
+}
+static void *word_waiter(void *p) {
+	while (__atomic_load_n(&word, __ATOMIC_ACQUIRE) == 0) futex(9, 0, 0, ~0u);
+	return p;
+}
+static void words(void) {
+	struct timespec then;
+	errno = 0;
+	check(futex(0, 7, 0, 0) == -1 && errno == EAGAIN, "a wait upon a word of another value says so");
+	errno = 0;
+	check(futex(9, 7, 0, ~0u) == -1 && errno == EAGAIN, "as does one with a mask");
+	then = (struct timespec){ 0, 0 };
+	errno = 0;
+	check(futex(0, 0, &then, 0) == -1 && errno == ETIMEDOUT, "a wait of no length is over");
+	errno = 0;
+	check(futex(9, 0, &then, ~0u) == -1 && errno == ETIMEDOUT, "as is one until a time that has passed");
+	errno = 0;
+	check(futex(9, 0, 0, 0) == -1 && errno == EINVAL, "a mask of nothing is none");
+	for (int real = 0; real < 2; real++) {
+		struct timespec now;
+		clock_gettime(real ? CLOCK_REALTIME : CLOCK_MONOTONIC, &then);
+		if ((then.tv_nsec += 60000000) >= 1000000000) then.tv_nsec -= 1000000000, then.tv_sec++;
+		errno = 0;
+		const long r = futex(9 | (real ? 256 : 0), 0, &then, ~0u);
+		clock_gettime(real ? CLOCK_REALTIME : CLOCK_MONOTONIC, &now);
+		const double late = (double)(now.tv_sec - then.tv_sec) + (double)(now.tv_nsec - then.tv_nsec) / 1e9;
+		check(r == -1 && errno == ETIMEDOUT && late > -0.005 && late < 2, real ? "and of the clock of the day" : "a wait ends at a time of the steady clock");
+	}
+	pthread_t t;
+	if (pthread_create(&t, 0, word_waiter, 0) == 0) {
+		struct timespec a_moment = { 0, 50000000 };
+		nanosleep(&a_moment, 0);
+		__atomic_store_n(&word, 1, __ATOMIC_RELEASE);
+		const long woken = futex(10, 1, 0, 4);
+		check(pthread_join(t, 0) == 0 && woken <= 1, "a wake with a mask ends a wait with one");
+	}
+}
+
 int main(int argc, char **argv, char **envp) {
 	/* The mtest protocol where a runner asked for it (tests/mtest_protocol.h). */
 	if (mtp_begin("posix")) return 0;
@@ -74,6 +117,7 @@ int main(int argc, char **argv, char **envp) {
 	setbuf(stdout, NULL);
 
 	printf("-- openkal-musl probe --\n");
+	words();
 
 	/* stdio, formatting */
 	char buf[128];

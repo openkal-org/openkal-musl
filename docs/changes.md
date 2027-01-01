@@ -2,6 +2,21 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.32.5 changes
+
+What a shell and its jobs, Rust's standard library and libuv asked and were refused.
+
+- **A request ends a copy of the program.** After `fork` the copy asks openkal for its requests again, which are its own (openkal 0.27.10,
+  entry 88; openkal-linux 0.28.19, openkal-macos 0.25.12, okrun 0.10.11). It waited upon the original's word, which nobody changed in the copy, so
+  `sleep 3 & kill $!; wait $!` of a shell took three seconds and answered 0. One that comes while the copy is made is not lost.
+- **`SYS_futex` has the forms with a mask**, `FUTEX_WAIT_BITSET` and `FUTEX_WAKE_BITSET`, with a bound that is a time of the steady clock or of
+  the day's. They answered `ENOSYS`, and a program of Rust's with two threads computed for ever. A wake with a mask other than all ones
+  wakes every waiter, which looks at its word again.
+- **A wait upon a word of another value answers `EAGAIN`**, where it answered as if woken, and one with a bound of nothing `ETIMEDOUT`,
+  where it waited without a bound.
+- **`socketpair(AF_UNIX, SOCK_STREAM)`** gives two connected sockets (`kal_conn_pair`). They have no name, and no descriptor crosses them.
+- **`ioctl(FIONBIO)`** sets and clears `O_NONBLOCK` of any descriptor.
+
 ## What 0.32.4 changes
 
 What busybox, xz, make, Tcl and libpcre2 asked of a system and were refused.

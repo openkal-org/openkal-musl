@@ -21,9 +21,11 @@
 #include <poll.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
+#include <sys/un.h>
 #include <unistd.h>
 #include "../../../tests/mtest_protocol.h"
 
@@ -163,6 +165,41 @@ static void many(void)
 	check(closed == made, "and closed");
 }
 
+/* Two sockets that are connected to each other, and descriptors that are asked not to wait in the older way
+ * (0.32.5): what a program's event loop wakes itself by. */
+static void pair(void)
+{
+	int end[2] = { -1, -1 };
+	const int made = socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, end);
+	check(made == 0 && end[0] != end[1] && (fcntl(end[1], F_GETFD) & FD_CLOEXEC), "two connected sockets are made");
+	if (made == 0) {
+		char got[8] = { 0 };
+		check(write(end[0], "there", 5) == 5 && read(end[1], got, sizeof got) == 5 && !memcmp(got, "there", 5)
+		      && send(end[1], "back", 4, 0) == 4 && recv(end[0], got, sizeof got, 0) == 4 && !memcmp(got, "back", 4),
+		      "what is written to one is read from the other, both ways");
+		struct sockaddr_un a;
+		socklen_t n = sizeof a;
+		check(getsockname(end[0], (struct sockaddr*)&a, &n) == 0 && a.sun_family == AF_UNIX && n == sizeof a.sun_family,
+		      "it has a family and no name");
+		int on = 1;
+		check(ioctl(end[1], FIONBIO, &on) == 0 && (fcntl(end[1], F_GETFL) & O_NONBLOCK)
+		      && error_of((int)read(end[1], got, sizeof got)) == EAGAIN, "asked not to wait, it does not");
+		on = 0;
+		check(ioctl(end[1], FIONBIO, &on) == 0 && !(fcntl(end[1], F_GETFL) & O_NONBLOCK), "and waits again");
+		struct pollfd p = { end[1], POLLIN, 0 };
+		check(poll(&p, 1, 0) == 0 && write(end[0], "x", 1) == 1 && poll(&p, 1, 1000) == 1 && (p.revents & POLLIN)
+		      && read(end[1], got, 1) == 1, "one that has something says so");
+		check(close(end[0]) == 0 && read(end[1], got, sizeof got) == 0 && close(end[1]) == 0, "and the end of the one is the other's end of input");
+	}
+	check(error_of(socketpair(AF_INET, SOCK_STREAM, 0, end)) == EOPNOTSUPP, "the internet's sockets come in no pairs");
+
+	int both[2], on = 1;
+	char c;
+	check(pipe(both) == 0 && ioctl(both[0], FIONBIO, &on) == 0 && error_of((int)read(both[0], &c, 1)) == EAGAIN,
+	      "a pipe is asked not to wait in the same way");
+	check(close(both[0]) == 0 && close(both[1]) == 0 && error_of(ioctl(both[0], FIONBIO, &on)) == EBADF, "and one that is closed is none");
+}
+
 int main(void)
 {
 	/* The mtest protocol where a runner asked for it (tests/mtest_protocol.h). */
@@ -171,6 +208,8 @@ int main(void)
 	setbuf(stdout, NULL);
 
 	printf("-- openkal-musl network probe --\n");
+
+	pair();
 
 	/* --- a listener, and the endpoint the environment chose ----------------- */
 

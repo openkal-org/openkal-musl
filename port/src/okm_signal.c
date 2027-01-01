@@ -713,9 +713,14 @@ void __okm_sig_forked(void)
 	g_timer_runs = 0;
 	__okm_sig_alarm_drop();
 	if (g_stop) {
-		g_seen = *g_stop;
+		/* The copy is a program of its own: it has taken no request over until it asks, one ends it
+		 * until then, and its word is zero until one comes (openkal process.h). An
+		 * implementation of before openkal-linux 0.28.19 counts on from what the original was asked:
+		 * where that is something, what stands there is taken for it. */
+		if (g_seen) g_seen = *g_stop;
 		g_copied = g_seen != 0;
-		start_watcher();
+		g_stop = kal_process_stop_requested();
+		if (g_stop) start_watcher();
 	}
 }
 

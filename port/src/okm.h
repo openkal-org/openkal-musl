@@ -407,6 +407,7 @@ kal_uintptr okm_open_flags(int open_flags);
  * Every one of these returns 0 or a count, or a negated errno value, which is
  * the convention the dispatcher in okm_syscall.c passes straight through. */
 int  okm_sock_open   (int domain, int type, int protocol);
+int  okm_sock_pair   (int domain, int type, int protocol, int fd[2]);
 int  okm_sock_bind   (int fd, const void* addr, unsigned len);
 int  okm_sock_listen (int fd, int backlog);
 int  okm_sock_accept (int fd, void* addr, unsigned* len, int flags);
