@@ -3595,6 +3595,17 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 #endif
 	case SYS_getuid: case SYS_geteuid: case SYS_getgid: case SYS_getegid:
 		return 1000;
+	/* The groups are the one `getgid' answers (0.32.5). */
+#ifdef SYS_getgroups32
+	case SYS_getgroups32:
+#else
+	case SYS_getgroups:
+#endif
+		if ((int)a1 < 0) return -EINVAL;
+		if ((int)a1 == 0) return 1;
+		if (!a2) return -EFAULT;
+		*(gid_t*)a2 = 1000;
+		return 1;
 
 	/* `getpgrp' HANDED A NEGATED ERROR TO ITS CALLER AS A PROCESS GROUP.
 	 *

@@ -157,6 +157,11 @@ int main(int argc, char **argv, char **envp) {
 
 	printf("-- openkal-musl probe --\n");
 	words();
+	{
+		gid_t groups[64];
+		const int n = getgroups(0, 0);
+		check(n >= 0 && n <= 64 && getgroups(64, groups) == n && getgroups(-1, groups) == -1 && errno == EINVAL, "the program has its groups");
+	}
 
 	/* stdio, formatting */
 	char buf[128];
