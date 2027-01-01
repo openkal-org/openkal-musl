@@ -24,6 +24,7 @@
 #define _GNU_SOURCE
 #include "okm.h"
 #include "okm_opt.h"
+#include "okm_stat.h"
 #include <openkal/random.h>
 /* For pipe and pipe2, which are kal_process_pipe. Included here rather than
  * through okm.h because this is the only source that reaches for it. */
@@ -115,6 +116,8 @@ static long long okm_self_cpu_ns(void) {
 #include <spawn.h>
 #include "kstat.h"
 
+long __okm_sig_timedwait(const void* set, siginfo_t* info, const struct timespec* bound, size_t size);
+
 /* Starting a program: what SYS_execve is expressed as here. */
 int __posix_spawn(pid_t* restrict, const char* restrict,
                   const posix_spawn_file_actions_t*, const posix_spawnattr_t* restrict,
@@ -175,6 +178,8 @@ static syscall_arg_t do_write(int fd, const void* buf, size_t len)
 	if (len == 0) return 0;
 	struct okm_desc* d = okm_desc_of(fd);
 	if (d->flags & O_NONBLOCK) return okm_timed_write(s, buf, len, OKM_NOW_NS);
+	if (d->kind != OKM_FILE && __okm_sig_waits() && okm_can_bound())
+		return okm_waited_write(s, buf, len, 0);
 	struct kal_stream st; st.h = s;
 	/* ONE SIGNED WORD, AND THIS IS THE CODE THAT ARGUED FOR IT. openkal
 	 * returned a count and a condition, and every consumer of that pair --- all
@@ -182,6 +187,12 @@ static syscall_arg_t do_write(int fd, const void* buf, size_t len)
 	 * moved, or the condition when nothing did. Version 0.9 returns that. */
 	const kal_intptr n = kal_stream_write(st, buf, len);
 	return n < 0 ? -okm_errno((int)-n) : (syscall_arg_t)n;
+}
+
+static syscall_arg_t piped(syscall_arg_t r)
+{
+	if (r == -EPIPE) __okm_sig_broken_pipe();
+	return r;
 }
 
 static syscall_arg_t do_read_stream(int fd, void* buf, size_t len)
@@ -205,6 +216,8 @@ static syscall_arg_t do_read_stream(int fd, void* buf, size_t len)
 	if (held) return (syscall_arg_t)held;
 
 	if (d->flags & O_NONBLOCK) return okm_timed_read(s, buf, len, OKM_NOW_NS);
+	if (d->kind != OKM_FILE && __okm_sig_waits() && okm_can_bound())
+		return okm_waited_read(s, buf, len, 0);
 
 	struct kal_stream st; st.h = s;
 	const kal_intptr n = kal_stream_read(st, buf, len);
@@ -436,6 +449,22 @@ static int rename_errno(int e)
 	return e == kal_err_not_supported ? EXDEV : okm_errno(e);
 }
 
+/* A lock that may be waited for. While something can arrive the wait is made of attempts. */
+static long lock_file(struct kal_file f, kal_u64 start, kal_u64 len, kal_uintptr mode)
+{
+	int e;
+	if (!(mode & KAL_LOCK_WAIT) || !__okm_sig_waits()) e = okm_fs_lock(f, start, len, mode);
+	else {
+		kal_u64 nap = 1000000;
+		while ((e = okm_fs_lock(f, start, len, mode & ~KAL_LOCK_WAIT)) == kal_err_again) {
+			if (__okm_sig_interrupts(1)) return -EINTR;
+			__okm_sig_nap(nap);
+			if (nap < OKM_STEP_NS / 2) nap *= 2;
+		}
+	}
+	return e == kal_ok ? 0 : -okm_errno(e);
+}
+
 /* --- enquiry --------------------------------------------------------------- */
 
 static void fill_kstat(const struct kal_node_info* in, struct kstat* out)
@@ -457,8 +486,11 @@ static void fill_kstat(const struct kal_node_info* in, struct kstat* out)
 	case kal_node_link:      mode = S_IFLNK; break;
 	default:                 mode = S_IFCHR; break;
 	}
+	/* Read for every class, and write for the owner alone: what others may do is not
+	 * known to openkal, and the conventional mode is the one a program that checks
+	 * for it, or sets it, expects (0644, 0755, 0444, 0555; 0.32.4). */
 	mode |= 0444u;
-	if (in->writable) mode |= 0222u;
+	if (in->writable) mode |= 0200u;
 	/* A directory is always reported traversable: openkal answers
 	 * KAL_INFO_EXECUTABLE for a file only (fs.h, version 0.13), and a directory
 	 * a program can list at all has always been reported as one it can enter.
@@ -471,7 +503,7 @@ static void fill_kstat(const struct kal_node_info* in, struct kstat* out)
 	 * `access(X_OK)' below reads the same absence as "yes", as it did before:
 	 * a program that asks before starting a name still attempts the start,
 	 * and the start reports the reason. The two readings of an unanswered
-	 * position differ, and README.md states both. */
+	 * position differ, and docs/design.md states both. */
 	if (in->kind == kal_node_directory) mode |= 0111u;
 	else if ((in->present & KAL_INFO_EXECUTABLE) && in->executable) mode |= 0111u;
 	out->st_mode = mode;
@@ -651,10 +683,9 @@ static syscall_arg_t do_fstatat(int dirfd, const char* path, struct kstat* st, i
  * class of caller at once (fs.h states why it is one property and not a
  * permission). musl's mode word has three read, three write and three
  * execute bits, one triple per class, and this port's own report of that word
- * --- `fill_kstat', just above --- can only ever hold the same bit in all
- * three positions of a triple: `writable' is one boolean and the read bit is
- * unconditional, so the read and write triples are always 000 or 111, never a
- * mixture. That is the shape a request is judged against.
+ * --- `fill_kstat', just above --- is one of four for a file: the read bits
+ * unconditional, the owner's write bit where it is `writable', the execute bits
+ * all three or none. That is the shape a request is judged against.
  *
  * A REQUEST THIS PORT CANNOT HONESTLY GRANT IS REFUSED, NOT ROUNDED.
  * `chmod' reporting success for a mode it did not set is exactly the
@@ -678,12 +709,10 @@ static syscall_arg_t do_fstatat(int dirfd, const char* path, struct kstat* st, i
  * `kal_fs_set_executable_at', which is where an unsupported volume's
  * `kal_err_not_supported' --- ENOSYS --- comes from.
  *
- * Everything else --- a real 0644-style mode, where the read and write bits
- * differ between classes --- fails rule (a) against EVERY reachable current
- * mode, because this port never reports one. It is refused as ENOSYS, the
- * same answer this port has always given `chmod', for the same reason: a
- * mode word is not what a capability-shaped volume stores. README.md's limits
- * table gives the four reachable modes and worked examples. */
+ * Everything else --- 0600, 0700, `u+x', `a+w' --- fails rule (a) or (b), for
+ * this port never reports such a mode. It is refused as ENOSYS: a mode word is
+ * not what a capability-shaped volume stores. docs/design.md gives the four
+ * modes and what is granted. */
 static syscall_arg_t do_chmod(int dirfd, const char* path, mode_t mode)
 {
 	struct okm_at at;
@@ -699,7 +728,7 @@ static syscall_arg_t do_chmod(int dirfd, const char* path, mode_t mode)
 
 	/* The mode `fill_kstat' would report for this node today. */
 	unsigned current = 0444u;
-	if (info.writable) current |= 0222u;
+	if (info.writable) current |= 0200u;
 	if (info.kind == kal_node_directory) current |= 0111u;
 	else if ((info.present & KAL_INFO_EXECUTABLE) && info.executable) current |= 0111u;
 
@@ -961,7 +990,10 @@ static syscall_arg_t do_mmap(void* addr, size_t len, int prot, int flags, int fd
 {
 	/* A file's contents: openkal.map, through okm_map.c. */
 	if (fd >= 0 && !(flags & MAP_ANON)) return okm_map_file(addr, len, prot, flags, fd, off);
-	(void)prot;
+	/* NO ANONYMOUS MEMORY THAT RUNS. openkal states no protection of a mapping, so what is
+	 * given here cannot be executed; a program told so takes its interpreter's way, and one
+	 * told yes jumps into it (libpcre2's JIT). EACCES, as for a file (okm_map.c). */
+	if (prot & PROT_EXEC) return -EACCES;
 	if (addr != 0 || fd >= 0 || off != 0) return -ENOSYS;
 	if (!(flags & MAP_ANON) || !(flags & MAP_PRIVATE)) return -ENOSYS;
 	if (len == 0) return -EINVAL;
@@ -1011,7 +1043,7 @@ static int okm_wide(syscall_arg_t n)
 #ifdef SYS_clock_gettime64
 	case SYS_clock_gettime64: case SYS_clock_getres_time64: case SYS_clock_nanosleep_time64:
 	case SYS_futex_time64: case SYS_ppoll_time64: case SYS_pselect6_time64:
-	case SYS_utimensat_time64:
+	case SYS_utimensat_time64: case SYS_rt_sigtimedwait_time64:
 		return 1;
 #endif
 	default:
@@ -1094,7 +1126,10 @@ static void okm_time_out(void* p, int wide, kal_duration ns)
  * would be the defect clause 7.1 describes. This library is not an
  * implementation of openkal; keeping what it was GIVEN is bookkeeping, not
  * recovery. */
-static struct { int used; int pid; struct kal_process h; struct kal_job job; int has_job; } g_child[OKM_MAX_CHILD];
+/* `ended' and `status' are set once the end has been observed, which may be before `wait'
+ * collects it: what a program that waits on SIGCHLD is told (okm_signal.c). */
+static struct { int used; int pid; struct kal_process h; struct kal_job job; int has_job; int ended; int status; } g_child[OKM_MAX_CHILD];
+static volatile kal_u32 g_reap_lock;
 static int g_next_pid = 1000;
 
 /* WHAT THIS PROGRAM ANSWERS WHEN ASKED WHO IT IS.
@@ -1188,6 +1223,7 @@ int __okm_child_reserve(int* pid_out)
 		g_child[i].h = (struct kal_process){ 0 };
 		g_child[i].job = (struct kal_job){ 0 };
 		g_child[i].has_job = 0;
+		g_child[i].ended = 0;
 		if (pid_out) *pid_out = g_child[i].pid;
 		return i;
 	}
@@ -1238,6 +1274,7 @@ void __okm_child_release(int slot)
 
 int __okm_child_record_job(struct kal_process h, struct kal_job j)
 {
+	if (__okm_sig_reaps()) __okm_children_notice();
 	okm_lock();
 	int pid = 0;
 	const int slot = __okm_child_reserve(&pid);
@@ -1284,92 +1321,6 @@ static int job_index(int pid)
 	for (int i = 0; i < OKM_MAX_CHILD; i++)
 		if (g_child[i].has_job && g_child[i].pid == pid) return i;
 	return -1;
-}
-
-/* --- what a signal aimed at this program means ------------------------------
- *
- * `abort' DID NOT END THE PROGRAM, AND WHAT ENDED IT WAS AN ILLEGAL
- * INSTRUCTION.
- *
- * musl's `raise' is one line --- `syscall(SYS_tkill, self->tid, sig)' --- and
- * this dispatcher had no case for that number, so it answered ENOSYS and the
- * program went on. `abort' is written for exactly that possibility: it raises,
- * uninstalls any handler, raises again, and then reaches the line its own
- * comment calls unreachable, `a_crash()', which on x86_64 is `hlt'. Executed
- * outside ring 0 that faults, and the fault is delivered as SIGSEGV.
- *
- * Measured 2026-08-28 on the host kernel: a program whose entire body is `hlt'
- * exits 139 with a core dumped. So every `abort' over this port --- an uncaught
- * exception, `assert', `std::terminate', `__cxa_pure_virtual',
- * `__stack_chk_fail' --- reported a segmentation fault, and a consumer reading
- * 139 was told it had a bad pointer when it had an assertion. Reported as
- * openkal-linux#13; the report reasoned from the wrong half of it, because 139
- * looked like the null jump it had also seen.
- *
- * THE ANSWER IS NOT SYNTHESISED. openkal-linux's `kal_abort' IS
- * `tgkill(pid, tid, SIGABRT)', so routing `abort' onto it gives a real signal
- * death: a parent reads WIFSIGNALED and WTERMSIG == SIGABRT, and a core is
- * written, which is what `abort' means everywhere else. Choosing
- * `kal_exit(134)' instead would have produced a number that looks the same to a
- * shell and answers `WIFEXITED' to a program.
- *
- * AND THE TARGET IS DELIBERATELY NOT EXAMINED, WHICH IS THE OPPOSITE OF
- * WHAT IT LOOKS LIKE.
- *
- * The default action of a terminating signal ends the PROCESS and not the
- * context that was named --- that is true on Linux too --- so which context a
- * caller aimed at makes no difference to the outcome. Comparing the identifier
- * against `kal_task_current()' would have been worse than useless: a thread
- * created here records the counter in okm_thread.c rather than openkal's
- * identity, so the comparison would have failed for every context but the
- * first, and `abort' from a thread would have gone back to `hlt'.
- *
- * THREE NUMBERS ARE MUSL'S OWN AND MUST NOT TERMINATE ANYTHING.
- * pthread_impl.h reserves 32, 33 and 34 for the timer thread, cancellation and
- * `synccall', and each is sent with this same call. `pthread_cancel' is
- * `pthread_kill(t, SIGCANCEL)' --- so a table that made 33 a terminating signal
- * would end the program the first time anything cancelled a thread. They are
- * refused, which is what they already got and what musl already handles: this
- * port delivers no signal, so there is no handler for them to reach. */
-#define OKM_SIG_MUSL_LOW  32   /* SIGTIMER   */
-#define OKM_SIG_MUSL_HIGH 34   /* SIGSYNCCALL */
-
-static syscall_arg_t signal_self(int sig)
-{
-	/* An enquiry rather than a request. POSIX gives it no delivery and no
-	 * default action, and the answer is that this program exists. */
-	if (sig == 0) return 0;
-	if (sig < 0 || sig >= _NSIG) return -EINVAL;
-
-	/* musl's own three. Not deliverable and not terminating. */
-	if (sig >= OKM_SIG_MUSL_LOW && sig <= OKM_SIG_MUSL_HIGH) return -ENOSYS;
-
-	switch (sig) {
-	/* Ignored by default: complete when there is nothing to do, which is the
-	 * one shape this port permits itself to report success for. */
-	case SIGCHLD: case SIGURG: case SIGWINCH:
-		return 0;
-	/* Stopping and continuing. openkal has no operation that suspends a program
-	 * and lets another resume it, and a stop that was accepted and not performed
-	 * would leave a caller waiting for a state the program never entered. */
-	case SIGSTOP: case SIGTSTP: case SIGTTIN: case SIGTTOU: case SIGCONT:
-		return -ENOSYS;
-	case SIGABRT:
-		/* No message. `abort' prints nothing in any C library, and a line of
-		 * this port's own on the stream a program was about to lose would be a
-		 * divergence with nothing to gain: whatever had a diagnosis --- libc++abi,
-		 * `assert' --- has already printed it. */
-		kal_abort((const char*)0, 0);
-		return 0;                      /* not reached */
-	default:
-		break;
-	}
-
-	/* Everything else terminates by default. The status is the form this port
-	 * already hands to a caller of `wait' for a child that died on a signal, a
-	 * few lines below at SYS_execve. */
-	kal_exit(128 + sig);
-	return 0;                          /* not reached */
 }
 
 /* WHAT A CHILD USED, FOR `wait4' AND `getrusage(RUSAGE_CHILDREN)' (0.26.0).
@@ -1441,14 +1392,127 @@ static syscall_arg_t do_getrusage(int who, void* ru)
 	return 0;
 }
 
+static void child_record(int k, struct kal_process h, int st, int terminated)
+{
+	okm_mutex_lock(&g_reap_lock, OKM_STAT_FUTEX_WAITS);
+	if (g_child[k].used && g_child[k].h.h == h.h && !g_child[k].ended) {
+		g_child[k].status = terminated ? (st & 0x7f) : ((st & 0xff) << 8);
+		g_child[k].ended = 1;
+		__okm_sig_child_ended(g_child[k].pid, g_child[k].status);
+	}
+	okm_mutex_unlock(&g_reap_lock);
+}
+
+/* Waits at most `ns' for the end of one child, without collecting it. */
+static int child_poll(int k, kal_u64 ns)
+{
+	if (g_child[k].ended) return kal_ok;
+	const struct kal_process h = g_child[k].h;
+	if (!h.h) return kal_err_again;                /* being started */
+	int st = 0, terminated = 0;
+	const int e = kal_timeout_wait_process(h, ns, &st, &terminated);
+	if (e == kal_ok) child_record(k, h, st, terminated);
+	return e;
+}
+
+static int child_collect(int k, int* status, void* rusage)
+{
+	okm_mutex_lock(&g_reap_lock, OKM_STAT_FUTEX_WAITS);
+	if (!g_child[k].used || !g_child[k].ended) { okm_mutex_unlock(&g_reap_lock); return -ECHILD; }
+	const struct kal_process h = g_child[k].h;
+	const int got = g_child[k].pid;
+	if (status) *status = g_child[k].status;
+	g_child[k].used = 0;
+	okm_mutex_unlock(&g_reap_lock);
+	child_usage(h, rusage);
+	okm_process_close(h);
+	return got;
+}
+
+/* Whether child `k' is one the caller of `wait' asks for. */
+static int child_asked(int k, int pid) { return g_child[k].used && (pid <= 0 || g_child[k].pid == pid); }
+
+/* One that is asked for: an ended one before any other. */
+static int child_find(int pid)
+{
+	int any = -1;
+	for (int k = 0; k < OKM_MAX_CHILD; k++) {
+		if (!child_asked(k, pid)) continue;
+		if (g_child[k].ended) return k;
+		if (any < 0) any = k;
+	}
+	return any;
+}
+
+void __okm_children_notice(void)
+{
+	if (!kal_timeout_wait_process) return;
+	for (int k = 0; k < OKM_MAX_CHILD; k++) {
+		if (!g_child[k].used) continue;
+		if (!g_child[k].ended) (void)child_poll(k, OKM_NOW_NS);
+		if (g_child[k].ended && __okm_sig_reaps()) (void)child_collect(k, 0, 0);
+	}
+}
+
+int __okm_child_nap(kal_u64 ns)
+{
+	int running = 0, only = -1;
+	if (!kal_timeout_wait_process) return 0;
+	for (int k = 0; k < OKM_MAX_CHILD; k++)
+		if (g_child[k].used && !g_child[k].ended) { running++; only = k; }
+	if (running != 1) return 0;
+	(void)child_poll(only, ns);
+	return 1;
+}
+
+/* A blocking `wait' while something can arrive: in steps, over every child asked for. Answers
+ * the child that ended, or a negated error. */
+static int wait_in_steps(int pid)
+{
+	kal_u64 nap = 1000000;
+	for (;;) {
+		int count = 0;
+		for (int k = 0; k < OKM_MAX_CHILD; k++) if (child_asked(k, pid)) count++;
+		if (!count) return -ECHILD;
+		for (int k = 0; k < OKM_MAX_CHILD; k++) {
+			if (!child_asked(k, pid)) continue;
+			const int e = child_poll(k, count == 1 ? OKM_STEP_NS : OKM_NOW_NS);
+			if (e == kal_ok) return k;
+			if (e != kal_err_again) return -okm_errno(e);
+		}
+		if (count > 1) {
+			__okm_sig_nap(nap);
+			if (nap < 10000000) nap *= 2;
+		}
+		__okm_sig_look();
+		const int k = child_find(pid);
+		if (k >= 0 && g_child[k].ended) return k;
+		if (__okm_sig_deliver() & 2) return -EINTR;
+	}
+}
+
+/* With SIGCHLD ignored the ended are collected as they are noticed, and `wait' waits for
+ * them all and answers ECHILD (POSIX). */
+static syscall_arg_t wait_ignored(int pid, int options)
+{
+	for (;;) {
+		__okm_children_notice();
+		if (child_find(pid) < 0) return -ECHILD;
+		if (options & WNOHANG) return 0;
+		__okm_sig_look();
+		if (__okm_sig_deliver() & 2) return -EINTR;
+		__okm_sig_nap(10000000);
+	}
+}
+
 static syscall_arg_t do_wait4(int pid, int* status, int options, void* rusage)
 {
-	int i = -1;
-	if (pid > 0) i = child_index(pid);
-	else { for (int k = 0; k < OKM_MAX_CHILD; k++) if (g_child[k].used) { i = k; break; } }
+	if (__okm_sig_reaps() && kal_timeout_wait_process) return wait_ignored(pid, options);
+	int i = child_find(pid);
 	if (i < 0) return -ECHILD;
+	if (g_child[i].ended) return child_collect(i, status, rusage);
+
 	int st = 0, terminated = 0;
-	int e;
 	if (options & WNOHANG) {
 		/* NOT ZERO. openkal spells "no bound" as zero (timeout.h), so a
 		 * caller asking not to wait must ask for the smallest bound there is
@@ -1466,36 +1530,62 @@ static syscall_arg_t do_wait4(int pid, int* status, int options, void* rusage)
 		/* EVERY CHILD, WHERE THE CALLER NAMED NONE. `waitpid(-1, …, WNOHANG)'
 		 * asks after ANY child, and asking after the first recorded one would
 		 * report "none has finished" while a later one had --- the reading a
-		 * caller draining its children in a loop acts upon. The blocking form
-		 * has no such choice to make: it waits, and whichever it waits for
-		 * finishes eventually. */
-		int found = -1;
-		if (pid > 0) {
-			e = kal_timeout_wait_process(g_child[i].h, OKM_NOW_NS, &st, &terminated);
-			if (e != kal_err_again) found = i;
-		} else {
-			for (int k = 0; k < OKM_MAX_CHILD && found < 0; k++) {
-				if (!g_child[k].used) continue;
-				e = kal_timeout_wait_process(g_child[k].h, OKM_NOW_NS,
-				                             &st, &terminated);
-				if (e != kal_err_again) found = k;
-			}
+		 * caller draining its children in a loop acts upon. */
+		for (int k = 0; k < OKM_MAX_CHILD; k++) {
+			if (!child_asked(k, pid)) continue;
+			const int e = child_poll(k, OKM_NOW_NS);
+			if (e == kal_ok) return child_collect(k, status, rusage);
+			if (e != kal_err_again) return -okm_errno(e);
 		}
 		/* Nothing has finished. `waitpid' says so by reporting that it waited
 		 * for nobody, which is a zero rather than an error, and it leaves the
 		 * caller's status word alone. */
-		if (found < 0) return 0;
-		i = found;
-	} else {
-		e = okm_process_wait(g_child[i].h, &st, &terminated);
+		return 0;
 	}
-	if (e != kal_ok) return -okm_errno(e);
-	child_usage(g_child[i].h, (struct rusage*)rusage);
-	okm_process_close(g_child[i].h);
-	const int got = g_child[i].pid;
-	g_child[i].used = 0;
-	if (status) *status = terminated ? (st & 0x7f) : ((st & 0xff) << 8);
-	return got;
+	if (__okm_sig_waits() && kal_timeout_wait_process) {
+		i = wait_in_steps(pid);
+		if (i < 0) return i;
+	} else {
+		const struct kal_process h = g_child[i].h;
+		const int e = okm_process_wait(h, &st, &terminated);
+		if (e != kal_ok) return -okm_errno(e);
+		child_record(i, h, st, terminated);
+	}
+	return child_collect(i, status, rusage);
+}
+
+/* The image of an `execve' that waits for the program it became, where requests were taken
+ * over or SIGCHLD is ignored. A request made of this image is passed on to that program,
+ * except where it reads a terminal: what is asked there is asked by the keyboard, which asks
+ * the program itself, and a second request would end one that goes on after the first.
+ * Answers its status as `wait' reports it, or -1. */
+static int stand_in(int pid, int at_terminal)
+{
+	const int i = child_index(pid);
+	if (i < 0 || !kal_timeout_wait_process) return -1;
+	for (;;) {
+		const int e = child_poll(i, OKM_STEP_NS);
+		if (e == kal_ok) return g_child[i].status;
+		if (e != kal_err_again) return -1;
+		if (__okm_sig_passes_on() && !at_terminal) (void)okm_process_terminate(g_child[i].h);
+	}
+}
+
+/* A sleep during which something can arrive: a handler that runs ends it with EINTR and the
+ * time left. */
+static syscall_arg_t sleep_in_steps(kal_duration ns, void* left, int wide)
+{
+	const kal_u64 end = kal_time_monotonic() + ns;
+	for (;;) {
+		kal_u64 now = kal_time_monotonic();
+		if (now >= end) return 0;
+		__okm_sig_nap(end - now < OKM_STEP_NS ? end - now : OKM_STEP_NS);
+		if (__okm_sig_interrupts(0)) {
+			now = kal_time_monotonic();
+			if (left) okm_time_out(left, wide, now < end ? end - now : 0);
+			return -EINTR;
+		}
+	}
 }
 
 /* --- the report of an operation this library does not have ------------------
@@ -1628,6 +1718,19 @@ static int sock_type_of(int fd)
 	unsigned l = sizeof t;
 	if (okm_sock_getopt(fd, SOL_SOCKET, SO_TYPE, &t, &l) < 0) return -1;
 	return t;
+}
+
+/* `ppoll' and `pselect' wait with a mask of their own, and a signal it lets through ends the
+ * wait as it begins. */
+static long masked_poll(void* fds, unsigned long n, int ms, const void* mask, size_t size)
+{
+	if (!mask) return okm_poll(fds, n, ms);
+	unsigned long long old = 0;
+	const long e = __okm_sig_procmask(SIG_SETMASK, mask, &old, size < sizeof old ? size : sizeof old);
+	if (e) return e;
+	const long r = __okm_sig_deliver() ? -EINTR : okm_poll(fds, n, ms);
+	__okm_sig_procmask(SIG_SETMASK, &old, 0, sizeof old);
+	return r;
 }
 
 /* The bound `ppoll' and `pselect' state as a timespec, in the milliseconds
@@ -2116,16 +2219,50 @@ static __attribute__((__noinline__)) syscall_arg_t do_scratch_call(
 	}
 }
 
+/* Whether a handler may be run as this call begins: not one of the calls the library makes
+ * for memory, for a thread's own beginning and end, or for a lock it takes, and not one
+ * that settles signals itself. */
+static __attribute__((__noinline__)) void arrived(syscall_arg_t n)
+{
+	switch (n) {
+	case SYS_futex: case SYS_sched_yield: case SYS_exit: case SYS_exit_group: case SYS_gettid:
+	case SYS_getpid: case SYS_set_tid_address: case SYS_membarrier:
+	case SYS_munmap: case SYS_mprotect: case SYS_madvise: case SYS_msync:
+#ifdef SYS_mmap
+	case SYS_mmap:
+#endif
+#ifdef SYS_mmap2
+	case SYS_mmap2:
+#endif
+#ifdef SYS_futex_time64
+	case SYS_futex_time64:
+#endif
+	case SYS_rt_sigaction: case SYS_rt_sigprocmask: case SYS_rt_sigreturn:
+	case SYS_rt_sigsuspend: case SYS_rt_sigtimedwait:
+#ifdef SYS_rt_sigtimedwait_time64
+	case SYS_rt_sigtimedwait_time64:
+#endif
+#ifdef SYS_pause
+	case SYS_pause:
+#endif
+		return;
+	default:
+		__okm_sig_arrived();
+	}
+}
+
 syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
                             syscall_arg_t a3, syscall_arg_t a4, syscall_arg_t a5,
                             syscall_arg_t a6)
 {
 	(void)a5; (void)a6;
 
+	if (__builtin_expect(__okm_sig_live, 0)) arrived(n);
+
 	switch (n) {
 
 	/* --- transfer --------------------------------------------------------- */
-	case SYS_write:  return do_write((int)a1, (const void*)a2, (size_t)a3);
+	case SYS_write:  return piped(do_write((int)a1, (const void*)a2, (size_t)a3));
 	case SYS_read:   return do_read((int)a1, (void*)a2, (size_t)a3);
 
 	case SYS_writev: {
@@ -2134,7 +2271,7 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 		for (int i = 0; i < (int)a3; i++) {
 			if (v[i].iov_len == 0) continue;
 			const syscall_arg_t r = do_write((int)a1, v[i].iov_base, v[i].iov_len);
-			if (r < 0) return total ? total : r;
+			if (r < 0) return total ? total : piped(r);
 			total += r;
 			if ((size_t)r < v[i].iov_len) break;
 		}
@@ -2451,7 +2588,15 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 	 * so the fallback --- which this port could not serve anyway, having no
 	 * `/proc' --- is never reached. */
 #ifdef SYS_fchmod
-	case SYS_fchmod: return -ENOSYS;
+	/* An open file has no name to hand `kal_fs_set_executable_at', so only what changes
+	 * nothing is granted: the mode `fstat' reports. `std::filesystem::copy_file' gives a
+	 * file it overwrites the mode of its source. */
+	case SYS_fchmod: {
+		struct kstat st;
+		const syscall_arg_t r = do_fstat((int)a1, &st);
+		if (r) return r;
+		return ((unsigned)a2 & 07777u) == (st.st_mode & 07777u) ? 0 : -ENOSYS;
+	}
 #endif
 #ifdef SYS_chmod
 	case SYS_chmod: return do_chmod(AT_FDCWD, (const char*)a1, (mode_t)a2);
@@ -2602,8 +2747,7 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 			kal_uintptr mode = (fl->l_type == F_RDLCK) ? KAL_LOCK_SHARED
 			                                           : KAL_LOCK_EXCLUSIVE;
 			if ((int)a2 == F_SETLKW || (int)a2 == F_OFD_SETLKW) mode |= KAL_LOCK_WAIT;
-			const int e = okm_fs_lock(d->file, start, len, mode);
-			return e == kal_ok ? 0 : -okm_errno(e);
+			return lock_file(d->file, start, len, mode);
 		}
 		default: return -EINVAL;
 		}
@@ -2630,9 +2774,8 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 		if (op != LOCK_SH && op != LOCK_EX) return -EINVAL;
 		kal_uintptr mode = op == LOCK_SH ? KAL_LOCK_SHARED : KAL_LOCK_EXCLUSIVE;
 		if (!((int)a2 & LOCK_NB)) mode |= KAL_LOCK_WAIT;
-		const int e = okm_fs_lock(d->file, 0, 0, mode);
 		/* EWOULDBLOCK is EAGAIN here, which is what `kal_err_again' maps to. */
-		return e == kal_ok ? 0 : -okm_errno(e);
+		return lock_file(d->file, 0, 0, mode);
 	}
 #endif
 
@@ -2735,8 +2878,9 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 		 * immediate stop into a silent corruption of whatever lies beneath.
 		 * musl already handles this answer --- it proceeds without the guard
 		 * page when the call reports ENOSYS --- so the honest answer is also
-		 * the one the caller is prepared for. */
-		return -ENOSYS;
+		 * the one the caller is prepared for. A request to make memory run is refused as
+		 * `mmap' refuses it, for a program that falls back on it (a JIT). */
+		return ((int)a3 & PROT_EXEC) ? -EACCES : -ENOSYS;
 	/* MADV_FREE and MADV_DONTNEED of a mapping this library reserved are taken
 	 * (okm_region.c). Other advice, and advice about memory that is not such a
 	 * mapping, is accepted and not taken: advice that is not taken is still
@@ -2808,7 +2952,9 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 		 * sixty-four bit `struct timespec' slept 16105435217 seconds). */
 		if (!a1) return -EFAULT;
 		const struct timespec t = okm_time_in((const void*)a1, 0, okm_wide(n));
-		kal_time_sleep((kal_duration)t.tv_sec * 1000000000u + (kal_duration)t.tv_nsec);
+		const kal_duration ns = (kal_duration)t.tv_sec * 1000000000u + (kal_duration)t.tv_nsec;
+		if (__okm_sig_waits()) return sleep_in_steps(ns, (void*)a2, okm_wide(n));
+		kal_time_sleep(ns);
 		if (a2) okm_time_out((void*)a2, okm_wide(n), 0);
 		return 0;
 	}
@@ -2826,6 +2972,8 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 			                       ? kal_time_wall() : kal_time_monotonic();
 			ns = ns > now ? ns - now : 0;
 		}
+		if (__okm_sig_waits())
+			return sleep_in_steps(ns, (int)a2 & TIMER_ABSTIME ? 0 : (void*)a4, okm_wide(n));
 		kal_time_sleep(ns);
 		return 0;
 	}
@@ -2968,7 +3116,11 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 	case SYS_exit_group:  kal_exit((int)a1); return 0;
 
 	/* --- programs ---------------------------------------------------------- */
-	case SYS_wait4: return do_wait4((int)a1, (int*)a2, (int)a3, (void*)a4);
+	case SYS_wait4: {
+		const syscall_arg_t r = do_wait4((int)a1, (int*)a2, (int)a3, (void*)a4);
+		if (r > 0) __okm_sig_deliver();
+		return r;
+	}
 	case SYS_getrusage: return do_getrusage((int)a1, (void*)a2);
 
 	/* Replacing the calling program with another.
@@ -3030,10 +3182,19 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 		 * end with a status. The started program received what it needed at the
 		 * spawn; the descriptors here are this image's own references and nothing
 		 * reads them again. */
+		kal_uintptr input;
+		const int at_terminal = stream_of(0, &input) == 0
+			&& (kal_stream_props((struct kal_stream){ input }) & KAL_STREAM_PROP_INTERACTIVE) != 0;
 		__okm_close_all_for_exec();
+		__okm_sig_alarm_drop();
 
 		int st = 0;
-		if (do_wait4((int)child, &st, 0, 0) < 0) kal_exit(127);
+		if (kal_timeout_wait_process && (__okm_sig_stand_for() | __okm_sig_reaps())) {
+			st = stand_in((int)child, at_terminal);
+			if (st < 0) kal_exit(127);
+			if (st & 0x7f) __okm_sig_ended_as(st & 0x7f);
+		}
+		else if (do_wait4((int)child, &st, 0, 0) < 0) kal_exit(127);
 		/* The status the started program ended with, in the form this library
 		 * hands to a caller of wait: the low seven bits name a signal and are
 		 * zero when the program ended by returning. */
@@ -3109,7 +3270,11 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 		 * contain this program, and it is the only member this library can
 		 * reach. A copy made by `fork' answers its own, so `raise' and `abort'
 		 * reach the copy. */
-		if (pid == okm_self_pid() || pid == 0 || pid == -1) return signal_self(sig);
+		if (pid == okm_self_pid() || pid == 0 || pid == -1) {
+			const syscall_arg_t r = __okm_sig_send(sig, 0, SI_USER);
+			__okm_sig_deliver();
+			return r;
+		}
 		/* ANOTHER PROGRAM, by the environment's identifier: `kill(pid, 0)' asks
 		 * whether it is there, which openkal answers (kal_process_open_id); a
 		 * signal to a program this one did not start is not this library's to
@@ -3120,15 +3285,21 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 	}
 #endif
 
-	/* Aimed at one execution context rather than at the program. musl uses both
-	 * spellings: `raise' and `abort' issue the first, `pthread_kill' the second
-	 * by way of the first. signal_self records why the identifier is not
-	 * examined and which three numbers must never terminate anything. */
+	/* Aimed at one execution context: `raise' and `abort' issue the first, `pthread_kill' the
+	 * second by way of the first (okm_signal.c). */
 #ifdef SYS_tkill
-	case SYS_tkill:  return signal_self((int)a2);
+	case SYS_tkill: {
+		const syscall_arg_t r = __okm_sig_send((int)a2, (int)a1, SI_TKILL);
+		__okm_sig_deliver();
+		return r;
+	}
 #endif
 #ifdef SYS_tgkill
-	case SYS_tgkill: return signal_self((int)a3);
+	case SYS_tgkill: {
+		const syscall_arg_t r = __okm_sig_send((int)a3, (int)a2, SI_TKILL);
+		__okm_sig_deliver();
+		return r;
+	}
 #endif
 
 	/* --- duplicating the calling image -------------------------------------- */
@@ -3171,9 +3342,11 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 		return okm_sock_setopt((int)a1, (int)a2, (int)a3, (const void*)a4, (unsigned)a5);
 	case SYS_getsockopt:
 		return okm_sock_getopt((int)a1, (int)a2, (int)a3, (void*)a4, (unsigned*)a5);
-	case SYS_sendto:
-		return okm_sock_send((int)a1, (const void*)a2, (size_t)a3, (int)a4,
-		                     (const void*)a5, (unsigned)a6);
+	case SYS_sendto: {
+		const long r = okm_sock_send((int)a1, (const void*)a2, (size_t)a3, (int)a4,
+		                             (const void*)a5, (unsigned)a6);
+		return ((int)a4 & MSG_NOSIGNAL) ? r : piped(r);
+	}
 	case SYS_recvfrom:
 		return okm_sock_recv((int)a1, (void*)a2, (size_t)a3, (int)a4,
 		                     (void*)a5, (unsigned*)a6);
@@ -3211,7 +3384,7 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 			if (m->msg_iov[i].iov_len == 0) continue;
 			const syscall_arg_t r = okm_sock_send((int)a1, m->msg_iov[i].iov_base,
 			                                      m->msg_iov[i].iov_len, (int)a3, 0, 0);
-			if (r < 0) return total ? total : r;
+			if (r < 0) return total ? total : ((int)a3 & MSG_NOSIGNAL) ? r : piped(r);
 			total += r;
 			if ((size_t)r < m->msg_iov[i].iov_len) break;
 		}
@@ -3263,7 +3436,8 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 	case SYS_ppoll: {
 		struct timespec bound;
 		if (a3) bound = okm_time_in((const void*)a3, 0, okm_wide(n));
-		return okm_poll((void*)a1, (unsigned long)a2, ms_of_timespec(a3 ? &bound : 0));
+		return masked_poll((void*)a1, (unsigned long)a2, ms_of_timespec(a3 ? &bound : 0),
+		                   (const void*)a4, (size_t)a5);
 	}
 
 	/* `select', which musl expresses as this call and this port expresses as
@@ -3328,7 +3502,15 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 			ms = ms_of_timespec(&conv);
 		}
 
-		const long r = okm_poll(p, (unsigned long)watched, ms);
+		/* `pselect6' passes the mask to wait with, and its size, through a record. */
+		const struct { const void* mask; syscall_arg_t size; }* with = 0;
+		int is_pselect = n == SYS_pselect6;
+#ifdef SYS_pselect6_time64
+		is_pselect = is_pselect || n == SYS_pselect6_time64;
+#endif
+		if (is_pselect) with = (const void*)a6;
+		const long r = masked_poll(p, (unsigned long)watched, ms,
+		                           with ? with->mask : 0, with ? (size_t)with->size : 0);
 		if (r < 0) return r;
 
 		if (rd) FD_ZERO(rd);
@@ -3528,24 +3710,13 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 #ifdef SYS_membarrier
 	case SYS_membarrier: return -ENOSYS;
 #endif
-	/* SYS_umask is deliberately absent and falls to the default below.
-	 *
-	 * IT USED TO BE ANSWERED, AND THE ANSWER WAS A FICTION. A stored word was
-	 * updated and returned, and nothing else in this port ever read it: the
-	 * variable was written by this case and read by this case, and by nothing
-	 * else. openkal's kal_fs_open takes no mode argument, so there is no
-	 * creation for a mask to apply to.
-	 *
-	 * A caller therefore set a mask, was told the previous one, and observed
-	 * the next file it created ignore both. That is the one outcome okm_opt.h
-	 * forbids in terms: nothing here reports success having done nothing. It
-	 * is a harder defect than a wrong permission bit, because a wrong bit can
-	 * be argued about and an effect that does not exist cannot.
-	 *
-	 * Falling through means musl's umask() now reports ENOSYS. Most callers do
-	 * not check it, which is correct: the success they were getting was false,
-	 * and a program whose security rests upon a mask is better stopped by a
-	 * visible failure than served by one that does nothing. */
+	/* THE MASK IS 022 AND NO OTHER IS HELD. openkal creates a file without a mode
+	 * (`kal_fs_open'), and a file made is reported 0644 (`fill_kstat'), which is what a
+	 * mask of 022 leaves; a mask set here would be applied to nothing. It answered ENOSYS,
+	 * and -1 read as a mask is every bit: `chmod +x' in busybox added nothing. */
+#ifdef SYS_umask
+	case SYS_umask: return 022;
+#endif
 	/* THE RELEASE FIELD IS THIS LIBRARY'S VERSION, AND IT USED TO BE A CONSTANT
 	 * THAT WAS WRONG. It read "0.5.0" through every release after 0.5.0, so a
 	 * program that asked was not left without an answer -- it was given a false
@@ -3578,110 +3749,49 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 	}
 
 	/* --- signals ----------------------------------------------------------- */
-	/* openkal has no asynchronous delivery. Masking a set of signals that
-	 * cannot arrive is a request that is satisfied by there being nothing to
-	 * mask, so it succeeds. Installing a handler is not: a handler that was
-	 * accepted and can never run is exactly the silent wrongness clause 3.1
-	 * names, so the request is refused and the program learns it. */
+	/* okm_signal.c, which states what a program gets. A change of the mask is where a signal
+	 * held back is delivered: `raise' blocks, sends and unblocks. */
 	case SYS_rt_sigprocmask: {
-		/* THE SIZE IS THE CALLER'S, AND TAKING IT FROM THE TYPE INSTEAD
-		 * DESTROYED THE CALLER'S RETURN ADDRESS.
-		 *
-		 * This wrote `sizeof(sigset_t)' --- 128 bytes --- into whatever `a3'
-		 * named. `a4' is the SIGSETSIZE the caller declared, which is the
-		 * kernel's set and is EIGHT on this architecture; the kernel writes
-		 * exactly that many and no more.
-		 *
-		 * Sixteen of musl's seventeen callers pass a 128-byte `sigset_t' and
-		 * saw nothing. The seventeenth is `src/signal/sigaction.c', which
-		 * declares `unsigned long set[_NSIG/(8*sizeof(long))]' --- ONE WORD ---
-		 * and reaches this only when the signal is SIGABRT. That local sits at
-		 * -0x20 in a frame of 0x30, so 120 bytes past it lay the saved frame
-		 * pointer and the return address, and `__sigaction' returned to zero.
-		 *
-		 * MEASURED, and the whole of the reproduction is three lines:
-		 *
-		 *     int main(void) { signal(SIGABRT, h); return 0; }
-		 *
-		 * SIGSEGV with the instruction pointer at zero, the stack top zero
-		 * rather than a return address, and every register but one zero ---
-		 * which is a RETURN to a cleared return address and not a call through
-		 * a null pointer, and reads as the second. Every other signal number
-		 * returns SIG_ERR and exits 0.
-		 *
-		 * AND IT WAS NOT ONLY INSTALLING A HANDLER. `signal(SIGABRT, SIG_IGN)'
-		 * and a plain enquiry, `sigaction(SIGABRT, NULL, &old)', died the same
-		 * way: musl takes the lock for any change to that disposition, and
-		 * blocking signals around it is how it takes it. So a program that only
-		 * READ what SIGABRT was set to could not survive doing so --- which a
-		 * terminal-interface library, a test framework's death tests and any
-		 * crash reporter all do before they do anything else. */
-		const kal_uintptr room = (kal_uintptr)a4;
-		if (room > sizeof(sigset_t)) return -EINVAL;
-		char* old = (char*)a3;
-		if (old) for (kal_uintptr i = 0; i < room; i++) old[i] = 0;
-		return 0;
+		/* THE SIZE IS THE CALLER'S. `a4' is the sigsetsize it declared, eight here, and
+		 * musl's `sigaction.c' passes one word: what is written is that many bytes and no
+		 * more. Writing `sizeof(sigset_t)' overran it into the return address. */
+		const long r = __okm_sig_procmask((int)a1, (const void*)a2, (void*)a3, (size_t)a4);
+		__okm_sig_deliver();
+		return r;
 	}
-	case SYS_rt_sigaction: {
-		/* THE SAME DEFECT'S OTHER HALF, IN THE OTHER DIRECTION. The
-		 * old-action was cleared for the size of a structure declared HERE ---
-		 * three fields --- while `struct k_sigaction' is four, so eight bytes
-		 * of the caller's structure were left holding whatever the stack held
-		 * and were then copied out to the program by `__libc_sigaction'. The
-		 * size is taken from the caller's declared sigsetsize, as the kernel
-		 * takes it, and the layout from the architecture the port is built
-		 * for. */
-		const struct { void* handler; unsigned long flags; void* restorer; }* act = (const void*)a2;
-		/* WHICH DISPOSITION IS ALREADY IN EFFECT, WHICH IS THE WHOLE OF WHAT
-		 * THIS PORT CAN ANSWER WITH.
-		 *
-		 * openkal has no operation upon a signal, so nothing here installs
-		 * anything. What a program asks for is therefore either the disposition
-		 * that is already in effect --- in which case saying yes is true --- or
-		 * one that is not, in which case saying yes is the one shape this file
-		 * does not contain. It contained it: `SIG_IGN' was accepted for every
-		 * signal and installed for none, so a program that asked not to be
-		 * ended by the interrupt keystroke was told it had succeeded and was
-		 * ended by it anyway (mcpplibs/openkal-musl#36).
-		 *
-		 * SIGPIPE IS THE ONE SIGNAL WHOSE DISPOSITION IS NOT THE DEFAULT, and
-		 * it is not an accident of a backend. openkal requires a write to a
-		 * stream whose far end is gone to REPORT the condition rather than end
-		 * the program, so an implementation beneath this library has already
-		 * arranged that the signal does nothing. A program asking to ignore it
-		 * is asking for what it already has. */
-		const int signo = (int)a1;
-		const uintptr_t ignored_here = (signo == SIGPIPE);
-		if (a3) {
-			/* handler, flags, restorer, and the mask whose width the caller
-			 * declared in a4. */
-			const kal_uintptr mask = (kal_uintptr)a4;
-			if (mask > sizeof(sigset_t)) return -EINVAL;
-			char* old = (char*)a3;
-			for (kal_uintptr i = 0; i < sizeof *act + mask; i++) old[i] = 0;
-			/* AND THE ENQUIRY ANSWERS WITH THE DISPOSITION, NOT WITH ZERO.
-			 * A program that asks what SIGPIPE is set to is told SIG_IGN,
-			 * which is what it is; the zeroed structure said SIG_DFL, and a
-			 * program that reads its way to that conclusion acts upon it. */
-			if (ignored_here) {
-				struct { void* handler; unsigned long flags; void* restorer; }* o = (void*)a3;
-				o->handler = (void*)(uintptr_t)1;   /* SIG_IGN */
-			}
-		}
-		if (!act) return 0;
-		const uintptr_t h = (uintptr_t)act->handler;
-		if (h == 0) return ignored_here ? -ENOSYS : 0;   /* SIG_DFL */
-		if (h == 1) return ignored_here ? 0 : -ENOSYS;   /* SIG_IGN */
-		return -ENOSYS;
+	/* `alarm' and `ualarm' are `setitimer' here. */
+#ifdef SYS_setitimer
+	case SYS_setitimer: return __okm_sig_timer((int)a1, (const long*)a2, (long*)a3);
+	case SYS_getitimer: return __okm_sig_timer((int)a1, 0, (long*)a2);
+#endif
+	case SYS_rt_sigaction:
+		return __okm_sig_action((int)a1, (const void*)a2, (void*)a3, (size_t)a4);
+	case SYS_rt_sigpending:
+		return __okm_sig_pending((void*)a1, (size_t)a2);
+	case SYS_rt_sigsuspend:
+		return __okm_sig_suspend((const void*)a1, (size_t)a2);
+#ifdef SYS_pause
+	case SYS_pause:
+		return __okm_sig_suspend(0, 0);
+#endif
+#ifdef SYS_rt_sigtimedwait_time64
+	case SYS_rt_sigtimedwait_time64:
+#endif
+	case SYS_rt_sigtimedwait: {
+		struct timespec bound;
+		if (a3) bound = okm_time_in((const void*)a3, 0, okm_wide(n));
+		return __okm_sig_timedwait((const void*)a1, (siginfo_t*)a2, a3 ? &bound : 0, (size_t)a4);
 	}
 #ifdef SYS_sigaltstack
-	/* IT ANSWERED `0' AND INSTALLED NOTHING, AND THE ENQUIRY LIED TOO.
-	 * Measured: install a stack, ask for it back, and the answer is a zeroed
-	 * record --- reported as success, with `ss_sp' and `ss_size' both zero,
-	 * rather than as "none is installed". An alternate stack is where a signal
-	 * handler runs, this library delivers no signals, and so there is nothing
-	 * here to install it for. Refused rather than granted. */
-	case SYS_sigaltstack: return -ENOSYS;
+	/* A handler runs on the stack of the context it interrupts, so an alternate stack cannot be
+	 * installed; asked for, none is. */
+	case SYS_sigaltstack: {
+		const stack_t* const want = (const void*)a1;
+		stack_t* const old = (void*)a2;
+		if (want && !(want->ss_flags & SS_DISABLE)) return -ENOSYS;
+		if (old) *old = (stack_t){ .ss_flags = SS_DISABLE };
+		return 0;
+	}
 #endif
 	case SYS_rt_sigreturn: return -ENOSYS;
 

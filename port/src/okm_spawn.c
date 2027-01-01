@@ -420,8 +420,18 @@ int __okm_spawn_common(pid_t* restrict res, const char* restrict path,
 	 *
 	 * That is exactly the case the consumer writes: `setpgid(0, 0)' in the
 	 * child so that a timeout can kill the whole tree. */
+	/* Of the other attributes:
+	 *
+	 *   USEVFORK      a way to start and nothing the started program sees; musl ignores it,
+	 *                 and GNU make sets it.
+	 *   RESETIDS      the effective identities become the real ones, which they are here.
+	 *   SETSIGDEF     the program starts with every signal at its default in any case.
+	 *   SETSIGMASK    openkal has no word for a mask, so the program starts with none, whatever
+	 *                 this one blocks and whatever is asked; so are the signals this one
+	 *                 ignores not conveyed (docs/design.md). */
 	if (attr && (attr->__flags & ~(POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK
-	                             | POSIX_SPAWN_SETPGROUP)))
+	                             | POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_RESETIDS
+	                             | POSIX_SPAWN_USEVFORK)))
 		return ENOSYS;
 	if (attr && (attr->__flags & POSIX_SPAWN_SETPGROUP) && attr->__pgrp != 0)
 		return ENOSYS;

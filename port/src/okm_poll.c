@@ -83,6 +83,48 @@ long okm_timed_write(kal_uintptr stream, const void* buf, unsigned long len, kal
 	return (long)io;
 }
 
+long okm_waited_read(kal_uintptr stream, void* buf, unsigned long len, kal_u64 bound)
+{
+	const kal_u64 end = bound ? kal_time_monotonic() + bound : 0;
+	for (;;) {
+		kal_u64 step = OKM_STEP_NS;
+		if (bound) {
+			const kal_u64 now = kal_time_monotonic();
+			if (now >= end) return -EAGAIN;
+			if (end - now < step) step = end - now;
+		}
+		const long r = okm_timed_read(stream, buf, len, step);
+		if (r != -EAGAIN) return r;
+		if (__okm_sig_interrupts(1)) return -EINTR;
+	}
+}
+
+/* In pieces no larger than a pipe takes whole, so that the wait is for room and not inside
+ * the transfer. After a part has moved a handler ends the call with what was written. */
+long okm_waited_write(kal_uintptr stream, const void* buf, unsigned long len, kal_u64 bound)
+{
+	const kal_u64 end = bound ? kal_time_monotonic() + bound : 0;
+	unsigned long done = 0;
+	while (done < len) {
+		kal_u64 step = OKM_STEP_NS;
+		if (bound) {
+			const kal_u64 now = kal_time_monotonic();
+			if (now >= end) return done ? (long)done : -EAGAIN;
+			if (end - now < step) step = end - now;
+		}
+		const unsigned long piece = len - done < 4096 ? len - done : 4096;
+		const long r = okm_timed_write(stream, (const char*)buf + done, piece, step);
+		if (r == -EAGAIN) {
+			if (__okm_sig_interrupts(done == 0)) return done ? (long)done : -EINTR;
+			continue;
+		}
+		if (r < 0) return done ? (long)done : r;
+		if (r == 0) break;
+		done += (unsigned long)r;
+	}
+	return (long)done;
+}
+
 /* --- the read-ahead ---------------------------------------------------------- */
 
 long okm_take_ahead(struct okm_desc* d, kal_uintptr stream, void* buf, unsigned long len)
@@ -184,6 +226,7 @@ static int wait_in(struct okm_desc* d, kal_u64 ns)
 
 static void sleep_ns(kal_u64 ns)
 {
+	if (__okm_sig_waits()) { kal_time_sleep(ns); return; }
 	struct timespec ts;
 	ts.tv_sec  = (time_t)(ns / 1000000000ull);
 	ts.tv_nsec = (long)(ns % 1000000000ull);
@@ -204,6 +247,11 @@ long okm_poll(void* p, unsigned long n, int timeout_ms)
 	 * one bounded operation, so the wait happens in the environment rather than
 	 * in this loop. Only a larger set has to be revisited. */
 	const int single = (n == 1) && (fds[0].fd >= 0);
+
+	/* While something can arrive the bound is kept by the clock and waited out in steps. */
+	const int stepped = __okm_sig_waits() && timeout_ms != 0;
+	const kal_u64 end = stepped && !forever ? kal_time_monotonic() + left : 0;
+	kal_u64 looked = 0;
 
 	for (;;) {
 		long ready = 0;
@@ -243,8 +291,9 @@ long okm_poll(void* p, unsigned long n, int timeout_ms)
 				 * costs is one granularity of the environment beneath --- a
 				 * millisecond on openkal-linux --- and what it buys is that a
 				 * bound always means a bound. */
-				const kal_u64 ns = single ? (forever ? 0 : (left ? left : OKM_NOW_NS))
-				                          : OKM_NOW_NS;
+				kal_u64 ns = single ? (forever ? 0 : (left ? left : OKM_NOW_NS))
+				                    : OKM_NOW_NS;
+				if (single && stepped && (forever || ns > OKM_STEP_NS)) ns = OKM_STEP_NS;
 				waited = 1;
 				const int r = wait_in(d, ns);
 				if (r < 0) { if (!failure) failure = r; }
@@ -272,6 +321,18 @@ long okm_poll(void* p, unsigned long n, int timeout_ms)
 		 * the others in the same set. */
 		if (failure) return failure;
 		if (!forever && left == 0) return 0;
+
+		if (stepped) {
+			/* What can end the wait: looked at once in ten milliseconds, for a child's end
+			 * is asked of the environment. `poll' goes on after no handler. */
+			const kal_u64 now = kal_time_monotonic();
+			if (now - looked >= 10000000u) { __okm_sig_look(); looked = now; }
+			if (__okm_sig_deliver()) return -EINTR;
+			if (!forever) left = now < end ? end - now : 0;
+			if (!(single && waited) && (forever || left))
+				sleep_ns(forever || left > OKM_ROUND_NS ? OKM_ROUND_NS : left);
+			continue;
+		}
 
 		/* The single descriptor was handed the caller's whole bound, so the
 		 * wait has already happened in the environment and expiring here is the

@@ -1,7 +1,7 @@
 [package]
 namespace   = "mcpplibs"
 name        = "openkal-musl"
-version     = "0.32.3"
+version     = "0.32.4"
 # `embed' and `exclude' on a dependency edge (the allocator, below) are mcpp
 # 2026.11.2.1's; an older engine refuses the edge rather than building a C
 # library without its allocator.
@@ -124,8 +124,8 @@ inotify_add_watch = { form = "link", note = "as timerfd_create" }
 inotify_rm_watch  = { form = "link", note = "as timerfd_create" }
 
 # Reported to the caller, which can read the value and act on it.
-mprotect  = { form = "enosys", note = "openkal has no operation upon a mapping's protection; musl asks for a guard page and proceeds without one when told this" }
-sigaction = { form = "enosys", note = "a disposition other than the one already in effect; openkal has no asynchronous delivery, and a handler that was accepted and could never run would be silently wrong" }
+mprotect  = { form = "enosys", note = "openkal has no operation upon a mapping's protection; musl asks for a guard page and proceeds without one when told this. With PROT_EXEC it is EACCES" }
+sigaction = { form = "enosys", note = "a handler or SIG_IGN for a signal that happens to the program (SIGSEGV and its like, SIGQUIT, the stops, SIGWINCH), and for SIGINT, SIGTERM and SIGHUP where openkal reports no requests; openkal delivers no signal" }
 chmod     = { form = "enosys", note = "a request whose read or write bits differ from what stat already reports; a capability-oriented environment has no principal for a permission to name" }
 fchmodat  = { form = "enosys", note = "as chmod" }
 chown     = { form = "enosys", note = "a capability-oriented environment has no principal for an owner to name" }
@@ -663,12 +663,17 @@ flags = [
 # instead (spelled as mimalloc spells it, `(1)'). MI_PROFILE=0: mimalloc's own
 # heap profiler writes files through a system's loader and module list, and a
 # program measured on openkal is measured by okprof (openkal-image).
+# MI_FREE_USE_PAGEMAP (0.32.4): `free' finds a block's page in mimalloc's page
+# map and not by the address of a 256 MiB boundary, so an arena is aligned to a
+# slice (64 KiB). Where memory is one growing region (WebAssembly) the first
+# arena otherwise lay at 256 MiB or above.
 # `defines' is not carried to a consumer.
 defines = [
   "MI_TLS_MODEL_PTHREADS=1",
   "MI_NO_THREAD_POINTER=(1)",
   "MI_PRIM_THREAD_ID()=((mi_thread_id_t)pthread_self())",
   "MI_PROFILE=0",
+  "MI_FREE_USE_PAGEMAP=1",
 ]
 
 include_dirs = [

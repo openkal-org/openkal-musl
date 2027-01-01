@@ -8,13 +8,13 @@
  * them was made by reading the contents of those files rather than checking
  * that they exist.
  *
- * `sigsetjmp' is defined here as the same entry point as `setjmp', and that is
- * a statement about openkal rather than a shortcut. What sigsetjmp does beyond
- * setjmp is save and restore a signal mask; openkal has no asynchronous
- * delivery, so there is no mask, and saving nothing is what saving it amounts
- * to. musl's own arrangement --- a wrapper that calls setjmp and then
- * __sigsetjmp_tail --- exists to make a system call this port answers with
- * success and no effect, so the wrapper is the whole of what is removed.
+ * `sigsetjmp' records the signal mask when asked to (0.32.4, okm_signal.c): a
+ * handler left by `siglongjmp' must not leave its signal blocked. It cannot be a
+ * C function around `setjmp', which would record its own frame. It keeps the
+ * return address and one register in the record (`__fl', and the word after
+ * the mask in `__ss'), calls `setjmp', and after either return goes on to
+ * musl's `__sigsetjmp_tail', which saves the mask or puts it back. musl's own
+ * sequences, src/signal/<arch>/sigsetjmp.s.
  *
  * The instruction sequences are the calling convention's, which is why they
  * could not be written in C. The conditioning around them is for the object
@@ -66,13 +66,10 @@
 OKM_DECL(__setjmp)
 OKM_DECL(_setjmp)
 OKM_DECL(setjmp)
-OKM_DECL(sigsetjmp)
-OKM_DECL(__sigsetjmp)
 OKM_NAME(__setjmp):
 OKM_NAME(_setjmp):
 OKM_NAME(setjmp):
-OKM_NAME(sigsetjmp):
-OKM_NAME(__sigsetjmp):
+okm_setjmp_body:
 	mov %rbx,(%rdi)
 	mov %rbp,8(%rdi)
 	mov %r12,16(%rdi)
@@ -86,6 +83,23 @@ OKM_NAME(__sigsetjmp):
 	xor %eax,%eax
 	ret
 	OKM_SIZE(OKM_NAME(setjmp))
+
+OKM_DECL(sigsetjmp)
+OKM_DECL(__sigsetjmp)
+OKM_NAME(sigsetjmp):
+OKM_NAME(__sigsetjmp):
+	test %esi,%esi
+	jz okm_setjmp_body
+	popq 64(%rdi)           /* the return address */
+	mov %rbx,80(%rdi)
+	mov %rdi,%rbx
+	call okm_setjmp_body
+	pushq 64(%rbx)
+	mov %rbx,%rdi
+	mov %eax,%esi
+	mov 80(%rbx),%rbx
+	jmp OKM_NAME(__sigsetjmp_tail)
+	OKM_SIZE(OKM_NAME(sigsetjmp))
 
 OKM_DECL(_longjmp)
 OKM_DECL(longjmp)
@@ -118,13 +132,10 @@ OKM_NAME(longjmp):
 OKM_DECL(__setjmp)
 OKM_DECL(_setjmp)
 OKM_DECL(setjmp)
-OKM_DECL(sigsetjmp)
-OKM_DECL(__sigsetjmp)
 __setjmp:
 _setjmp:
 setjmp:
-sigsetjmp:
-__sigsetjmp:
+okm_setjmp_body:
 	mov %rbx,(%rcx)
 	mov %rbp,8(%rcx)
 	mov %rdi,16(%rcx)
@@ -149,6 +160,22 @@ __sigsetjmp:
 	movups %xmm15,224(%rcx)
 	xor %eax,%eax
 	ret
+
+OKM_DECL(sigsetjmp)
+OKM_DECL(__sigsetjmp)
+sigsetjmp:
+__sigsetjmp:
+	test %edx,%edx
+	jz okm_setjmp_body
+	popq 256(%rcx)          /* the return address */
+	mov %rbx,272(%rcx)
+	mov %rcx,%rbx
+	call okm_setjmp_body
+	pushq 256(%rbx)
+	mov %rbx,%rcx
+	mov %eax,%edx
+	mov 272(%rbx),%rbx
+	jmp __sigsetjmp_tail
 
 OKM_DECL(_longjmp)
 OKM_DECL(longjmp)
@@ -185,13 +212,10 @@ longjmp:
 OKM_DECL(__setjmp)
 OKM_DECL(_setjmp)
 OKM_DECL(setjmp)
-OKM_DECL(sigsetjmp)
-OKM_DECL(__sigsetjmp)
 OKM_NAME(__setjmp):
 OKM_NAME(_setjmp):
 OKM_NAME(setjmp):
-OKM_NAME(sigsetjmp):
-OKM_NAME(__sigsetjmp):
+okm_setjmp_body:
 	stp x19, x20, [x0,#0]
 	stp x21, x22, [x0,#16]
 	stp x23, x24, [x0,#32]
@@ -207,6 +231,22 @@ OKM_NAME(__sigsetjmp):
 	mov x0, #0
 	ret
 	OKM_SIZE(OKM_NAME(setjmp))
+
+OKM_DECL(sigsetjmp)
+OKM_DECL(__sigsetjmp)
+OKM_NAME(sigsetjmp):
+OKM_NAME(__sigsetjmp):
+	cbz w1, okm_setjmp_body
+	str x30, [x0,#176]      /* the return address */
+	str x19, [x0,#192]
+	mov x19, x0
+	bl okm_setjmp_body
+	mov w1, w0
+	mov x0, x19
+	ldr x30, [x0,#176]
+	ldr x19, [x0,#192]
+	b OKM_NAME(__sigsetjmp_tail)
+	OKM_SIZE(OKM_NAME(sigsetjmp))
 
 OKM_DECL(_longjmp)
 OKM_DECL(longjmp)
@@ -241,13 +281,10 @@ OKM_NAME(longjmp):
 OKM_DECL(__setjmp)
 OKM_DECL(_setjmp)
 OKM_DECL(setjmp)
-OKM_DECL(sigsetjmp)
-OKM_DECL(__sigsetjmp)
 OKM_NAME(__setjmp):
 OKM_NAME(_setjmp):
 OKM_NAME(setjmp):
-OKM_NAME(sigsetjmp):
-OKM_NAME(__sigsetjmp):
+okm_setjmp_body:
 	sd s0,    0(a0)
 	sd s1,    8(a0)
 	sd s2,    16(a0)
@@ -279,6 +316,22 @@ OKM_NAME(__sigsetjmp):
 	li a0, 0
 	ret
 	OKM_SIZE(OKM_NAME(setjmp))
+
+OKM_DECL(sigsetjmp)
+OKM_DECL(__sigsetjmp)
+OKM_NAME(sigsetjmp):
+OKM_NAME(__sigsetjmp):
+	beqz a1, okm_setjmp_body
+	sd ra, 208(a0)          /* the return address */
+	sd s0, 224(a0)
+	mv s0, a0
+	call okm_setjmp_body
+	mv a1, a0
+	mv a0, s0
+	ld s0, 224(a0)
+	ld ra, 208(a0)
+	tail OKM_NAME(__sigsetjmp_tail)
+	OKM_SIZE(OKM_NAME(sigsetjmp))
 
 OKM_DECL(__longjmp)
 OKM_DECL(_longjmp)
@@ -332,13 +385,10 @@ OKM_NAME(longjmp):
 OKM_DECL(__setjmp)
 OKM_DECL(_setjmp)
 OKM_DECL(setjmp)
-OKM_DECL(sigsetjmp)
-OKM_DECL(__sigsetjmp)
 OKM_NAME(__setjmp):
 OKM_NAME(_setjmp):
 OKM_NAME(setjmp):
-OKM_NAME(sigsetjmp):
-OKM_NAME(__sigsetjmp):
+okm_setjmp_body:
 	mov 4(%esp),%eax
 	mov %ebx,(%eax)
 	mov %esi,4(%eax)
@@ -351,6 +401,25 @@ OKM_NAME(__sigsetjmp):
 	xor %eax,%eax
 	ret
 	OKM_SIZE(OKM_NAME(setjmp))
+
+OKM_DECL(sigsetjmp)
+OKM_DECL(__sigsetjmp)
+OKM_NAME(sigsetjmp):
+OKM_NAME(__sigsetjmp):
+	mov 8(%esp),%ecx
+	test %ecx,%ecx
+	jz okm_setjmp_body
+	mov 4(%esp),%eax
+	popl 24(%eax)           /* the return address */
+	mov %ebx,36(%eax)
+	mov %eax,%ebx
+	call okm_setjmp_body
+	pushl 24(%ebx)
+	mov %ebx,4(%esp)
+	mov %eax,8(%esp)
+	mov 36(%ebx),%ebx
+	jmp OKM_NAME(__sigsetjmp_tail)
+	OKM_SIZE(OKM_NAME(sigsetjmp))
 
 OKM_DECL(_longjmp)
 OKM_DECL(longjmp)

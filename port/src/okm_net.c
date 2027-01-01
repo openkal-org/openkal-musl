@@ -58,6 +58,7 @@
 #include <openkal/conn.h>
 #include <openkal/datagram.h>
 #include <openkal/timeout.h>
+#include <okm_image.h>
 
 #include <errno.h>
 #include <fcntl.h>
@@ -88,10 +89,11 @@ extern __typeof(kal_datagram_recv_from) kal_datagram_recv_from __attribute__((__
 
 extern __typeof(kal_timeout_accept)    kal_timeout_accept    __attribute__((__weak__));
 extern __typeof(kal_timeout_recv_from) kal_timeout_recv_from __attribute__((__weak__));
-
 #define OKM_HAVE_NET   (kal_conn_open     != 0)
 
 /* A stream connection at an endpoint (openkal 0.27, `openkal.conn' in its stream shape). */
+#define OKM_INTERRUPTED (-1000)   /* a handler ended a wait; no openkal value */
+
 static int net_listen(const struct kal_endpoint* ep, struct kal_listener* out)
 {
 	const struct kal_place at = { sizeof at, { 0 }, 0, 0, ep };
@@ -103,6 +105,124 @@ static int net_connect(const struct kal_endpoint* ep, struct kal_conn* out)
 	return kal_conn_open(0, &at, out);
 }
 #define OKM_HAVE_DGRAM (kal_datagram_open != 0)
+
+/* THE WAITS DURING WHICH SOMETHING CAN ARRIVE ARE MADE IN STEPS (okm_signal.c). Each answers
+ * an openkal error value, or a negated errno where a handler ended the wait. */
+static int net_accept(struct kal_listener l, struct kal_conn* out)
+{
+	if (!__okm_sig_waits() || !kal_timeout_accept) return kal_conn_accept(l, out);
+	for (;;) {
+		const int e = kal_timeout_accept(l, OKM_STEP_NS, out);
+		if (e != kal_err_again) return e;
+		if (__okm_sig_interrupts(1)) return -EINTR;
+	}
+}
+
+/* A CONNECT CANNOT BE ASKED FOR IN STEPS, for a bound that passes abandons it and the next
+ * begins another, and openkal has no form that begins one and reports it later. A signal does
+ * not end it either. So while something can arrive it is made by a context of its own, which
+ * the caller waits for in steps. A caller that a handler sends away leaves the attempt to that
+ * context, which closes what it opens; its record is given back at a later connect. */
+struct attempt {
+	struct kal_endpoint ep;
+	struct kal_conn conn;
+	struct kal_task task;
+	struct attempt* next;
+	void* image;
+	int result;
+	kal_u32 state;          /* 0 trying, 1 done, 2 left by the caller */
+};
+static struct attempt* g_left;
+
+static void attempting(void* p)
+{
+	struct attempt* a = p;
+	a->result = net_connect(&a->ep, &a->conn);
+	if (__atomic_exchange_n(&a->state, 1, __ATOMIC_ACQ_REL) == 2) {
+		if (a->result == kal_ok) kal_close((struct kal_handle){ KAL_KIND_CONN, a->conn.h });
+		return;
+	}
+	kal_uintptr woken = 0;
+	okm_task_wake(&a->state, 1, &woken);
+}
+
+static void attempt_end(struct attempt* a)
+{
+	okm_task_join(a->task);
+	okm_image_let_go(a->image);
+	kal_free(a, sizeof *a, _Alignof(struct attempt));
+}
+
+/* The records of attempts that were left and have finished since. Under the table's lock. */
+static void reap_left(void)
+{
+	for (struct attempt** at = &g_left; *at;) {
+		struct attempt* a = *at;
+		if (__atomic_load_n(&a->state, __ATOMIC_ACQUIRE) != 1) { at = &a->next; continue; }
+		*at = a->next;
+		attempt_end(a);
+	}
+}
+
+/* A copy of the program has none of these contexts and owes none of them anything. */
+void __okm_net_forked(void) { g_left = 0; }
+
+static int net_connect_waited(const struct kal_endpoint* ep, struct kal_conn* out)
+{
+	if (!__okm_sig_waits()) return net_connect(ep, out);
+	okm_lock();
+	reap_left();
+	okm_unlock();
+	struct attempt* a = kal_alloc(sizeof *a, _Alignof(struct attempt));
+	if (!a) return net_connect(ep, out);
+	*a = (struct attempt){ .ep = *ep, .image = okm_image_hold((const void*)attempting) };
+	if (okm_task_start(attempting, a, &a->task) != kal_ok) {
+		okm_image_let_go(a->image);
+		kal_free(a, sizeof *a, _Alignof(struct attempt));
+		return net_connect(ep, out);
+	}
+	while (__atomic_load_n(&a->state, __ATOMIC_ACQUIRE) == 0) {
+		okm_task_wait(&a->state, 0, OKM_STEP_NS);
+		__okm_sig_look();
+		/* Left before the handler runs, which may not come back. */
+		kal_u32 trying = 0;
+		if (__okm_sig_due()
+		    && __atomic_compare_exchange_n(&a->state, &trying, 2, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+			okm_lock();
+			a->next = g_left;
+			g_left = a;
+			okm_unlock();
+			__okm_sig_deliver();
+			return -EINTR;
+		}
+		__okm_sig_deliver();
+	}
+	const int e = a->result;
+	*out = a->conn;
+	attempt_end(a);
+	return e;
+}
+
+/* A message within `bound' nanoseconds, zero for no bound. */
+static kal_intptr net_recv_from(struct kal_datagram d, void* buf, kal_uintptr len,
+                                struct kal_endpoint* from, kal_u64 bound)
+{
+	const int stepped = bound != OKM_NOW_NS && __okm_sig_waits() && kal_timeout_recv_from;
+	if (!stepped && !bound) return kal_datagram_recv_from(d, buf, len, from);
+	if (!stepped) return kal_timeout_recv_from(d, buf, len, from, bound);
+	const kal_u64 end = bound ? kal_time_monotonic() + bound : 0;
+	for (;;) {
+		kal_u64 step = OKM_STEP_NS;
+		if (bound) {
+			const kal_u64 now = kal_time_monotonic();
+			if (now >= end) return -kal_err_again;
+			if (end - now < step) step = end - now;
+		}
+		const kal_intptr io = kal_timeout_recv_from(d, buf, len, from, step);
+		if (io != -kal_err_again) return io;
+		if (__okm_sig_interrupts(1)) return OKM_INTERRUPTED;
+	}
+}
 
 /* --- the table -------------------------------------------------------------- */
 
@@ -473,7 +593,8 @@ int okm_sock_accept(int fd, void* addr, unsigned* len, int flags)
 		if (e == kal_err_again) return -EAGAIN;
 		if (e != kal_ok) return -okm_errno(e);
 	} else {
-		const int e = kal_conn_accept(s->lis, &c);
+		const int e = net_accept(s->lis, &c);
+		if (e < 0) return e;
 		if (e != kal_ok) return -okm_errno(e);
 	}
 
@@ -537,7 +658,8 @@ int okm_sock_connect(int fd, const void* addr, unsigned len)
 	 * So the call blocks and reports the truth. What a non-blocking caller
 	 * loses is the overlap, not the outcome; what it would have lost the other
 	 * way is the outcome itself. Recorded in musl/PATCHES.md. */
-	int e = net_connect(&ep, &s->conn);
+	int e = net_connect_waited(&ep, &s->conn);
+	if (e < 0) return e;
 	if (e != kal_ok) return -endpoint_errno(e);
 	/* The same of an address: the one `bind' stated is the one the connection is
 	 * from, or there is no connection. */
@@ -660,6 +782,8 @@ long okm_sock_send(int fd, const void* buf, unsigned long len, int flags,
 	if (s->state != OKM_SOCK_CONN) return -ENOTCONN;
 	if (addr) return -EISCONN;
 	const kal_u64 ns = bound_of(d, s, flags, 0);
+	if (ns != OKM_NOW_NS && __okm_sig_waits() && okm_can_bound())
+		return okm_waited_write(d->stream, buf, len, ns);
 	if (ns) return okm_timed_write(d->stream, buf, len, ns);
 
 	struct kal_stream st; st.h = d->stream;
@@ -695,14 +819,10 @@ long okm_sock_recv(int fd, void* buf, unsigned long len, int flags,
 			s->pend_msg = 0;
 		} else {
 			const kal_u64 ns = bound_of(d, s, flags, 1);
-			kal_intptr io;
-			if (ns) {
-				if (!kal_timeout_recv_from) return -ENOSYS;
-				io = kal_timeout_recv_from(s->dg, buf, len, &from, ns);
-				if (io == -kal_err_again) return -EAGAIN;
-			} else {
-				io = kal_datagram_recv_from(s->dg, buf, len, &from);
-			}
+			if (ns && !kal_timeout_recv_from) return -ENOSYS;
+			const kal_intptr io = net_recv_from(s->dg, buf, len, &from, ns);
+			if (io == OKM_INTERRUPTED) return -EINTR;
+			if (ns && io == -kal_err_again) return -EAGAIN;
 			if (io < 0) return -okm_errno((int)-io);
 			got = (unsigned long)io;
 		}
@@ -718,6 +838,8 @@ long okm_sock_recv(int fd, void* buf, unsigned long len, int flags,
 	if (held) return held;
 
 	const kal_u64 ns = bound_of(d, s, flags, 1);
+	if (ns != OKM_NOW_NS && __okm_sig_waits() && okm_can_bound())
+		return okm_waited_read(d->stream, buf, len, ns);
 	if (ns) return okm_timed_read(d->stream, buf, len, ns);
 
 	struct kal_stream st; st.h = d->stream;
