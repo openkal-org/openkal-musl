@@ -895,6 +895,25 @@ static int okm_winsize_get(struct kal_stream s, struct winsize* w)
 	return 0;
 }
 
+/* A DIRECTORY IS READ AGAIN FROM ITS BEGINNING, OR FROM AN ENTRY IT GAVE (0.32.5). `rewinddir' and
+ * `seekdir' ask with `lseek' and look at no answer, so a program that read a directory twice found
+ * nothing the second time. An iterator has no position and is released by its end, so what is left of
+ * it is read, and the next enumeration passes over as many entries as the position says. */
+static syscall_arg_t seek_directory(struct okm_desc* d, int64_t at, int whence)
+{
+	if (whence == SEEK_CUR && at == 0) return (syscall_arg_t)(d->iter_open ? d->given : d->skips);
+	if (whence != SEEK_SET || at < 0) return -EINVAL;
+	char name[256];
+	while (d->iter_open && d->iter) {
+		kal_uintptr len = 0;
+		int kind = 0;
+		const int e = okm_fs_list_next(d->dir, &d->iter, name, sizeof name, &len, &kind);
+		if (e != kal_ok && e != kal_err_not_found) return -okm_errno(e);
+	}
+	d->iter = 0, d->iter_open = 0, d->pending = 0, d->given = 0, d->skips = at;
+	return (syscall_arg_t)at;
+}
+
 static syscall_arg_t do_getdents(int fd, void* buf, size_t cap)
 {
 	struct okm_desc* d = okm_desc_of(fd);
@@ -928,6 +947,7 @@ static syscall_arg_t do_getdents(int fd, void* buf, size_t cap)
 			if (len >= sizeof held) continue;       /* a name this layer cannot carry */
 			held[len] = 0;
 			name = held;
+			if (d->given < d->skips) { d->given++; continue; }
 		}
 
 		const size_t need = (sizeof(struct linux_dirent64) + len + 1 + 7) & ~(size_t)7;
@@ -949,7 +969,7 @@ static syscall_arg_t do_getdents(int fd, void* buf, size_t cap)
 
 		struct linux_dirent64* out = (void*)((char*)buf + used);
 		out->d_ino = 1;
-		out->d_off = (int64_t)(used + need);
+		out->d_off = ++d->given;    /* where the next one is, for `telldir' */
 		out->d_reclen = (uint16_t)need;
 		out->d_type = kind == kal_node_directory ? DT_DIR
 		            : kind == kal_node_file      ? DT_REG
@@ -2427,9 +2447,13 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 		struct okm_desc* d = okm_desc_of((int)a1);
 		if (!d) return -EBADF;
 		kal_u64 at = 0;
-		if (d->kind != OKM_NULL) {
+		const int64_t to = (int64_t)(((uint64_t)(uint32_t)a2 << 32) | (uint32_t)a3);
+		if (d->kind == OKM_DIR) {
+			const syscall_arg_t r = seek_directory(d, to, (int)a5);
+			if (r < 0) return r;
+			at = (kal_u64)r;
+		} else if (d->kind != OKM_NULL) {
 			if (d->kind != OKM_FILE) return -ESPIPE;
-			const int64_t to = (int64_t)(((uint64_t)(uint32_t)a2 << 32) | (uint32_t)a3);
 			const int e = okm_fs_seek(d->file, to, (int)a5, &at);
 			if (e != kal_ok) return -okm_errno(e);
 		}
@@ -2441,6 +2465,7 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 		struct okm_desc* d = okm_desc_of((int)a1);
 		if (!d) return -EBADF;
 		if (d->kind == OKM_NULL) return 0;
+		if (d->kind == OKM_DIR) return seek_directory(d, (int64_t)a2, (int)a3);
 		if (d->kind != OKM_FILE) return -ESPIPE;
 		kal_u64 at = 0;
 		const int e = okm_fs_seek(d->file, (int64_t)a2, (int)a3, &at);
@@ -2782,6 +2807,14 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 	case SYS_ioctl: {
 		struct okm_desc* d = okm_desc_of((int)a1);
 		if (!d) return -EBADF;
+		/* Not to wait, said of any descriptor in the older way: the flag F_SETFL sets (0.32.5). */
+		if ((unsigned long)a2 == FIONBIO) {
+			if (!a3) return -EFAULT;
+			const int on = *(const int*)a3 != 0;
+			if (on && !(d->flags & O_NONBLOCK) && !okm_can_bound()) return -ENOSYS;
+			d->flags = (d->flags & ~O_NONBLOCK) | (on ? O_NONBLOCK : 0);
+			return 0;
+		}
 		if (d->kind == OKM_STREAM || d->kind == OKM_CHANNEL || d->kind == OKM_FILE) {
 			struct kal_stream s; s.h = d->stream;
 			const int interactive =
@@ -2880,7 +2913,12 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 		 * page when the call reports ENOSYS --- so the honest answer is also
 		 * the one the caller is prepared for. A request to make memory run is refused as
 		 * `mmap' refuses it, for a program that falls back on it (a JIT). */
-		return ((int)a3 & PROT_EXEC) ? -EACCES : -ENOSYS;
+		if ((int)a3 & PROT_EXEC) return -EACCES;
+		if ((int)a3 == (PROT_READ | PROT_WRITE)) {
+			long r = 0;
+			if (okm_region_open((void*)a1, (size_t)a2, &r)) return r;
+		}
+		return -ENOSYS;
 	/* MADV_FREE and MADV_DONTNEED of a mapping this library reserved are taken
 	 * (okm_region.c). Other advice, and advice about memory that is not such a
 	 * mapping, is accepted and not taken: advice that is not taken is still
@@ -2991,6 +3029,25 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 		if (a4 && (op == 0 /* FUTEX_WAIT */ || op == 9 /* FUTEX_WAIT_BITSET */)) {
 			bound = okm_time_in((const void*)a4, 0, okm_wide(n));
 			arg = &bound;
+		}
+		/* THE FORMS WITH A MASK (0.32.5), by which Rust's standard library waits for every
+		 * lock, `thread::park' and `Once', with a mask of all ones. Two things differ: the
+		 * bound is a time of day or of the monotonic clock and not a length, and a wake
+		 * names some of the waiters. openkal's waiters have no mask; a wake with one wakes
+		 * them all, and a waiter that it was not for looks at its word again, as it has to
+		 * after any wake. */
+		if (op == 9 || op == 10 /* FUTEX_WAKE_BITSET */) {
+			const unsigned mask = (unsigned)a6;
+			if (!mask) return -EINVAL;
+			if (op == 10) return __okm_futex((const int*)a1, 1 /* FUTEX_WAKE */, mask == ~0u ? (int)a3 : -1, 0);
+			if (a4) {
+				const kal_u64 until = bound.tv_sec < 0 ? 0 : (kal_u64)bound.tv_sec * 1000000000u + (kal_u64)bound.tv_nsec;
+				const kal_u64 now = ((int)a2 & 256 /* FUTEX_CLOCK_REALTIME */) ? kal_time_wall() : kal_time_monotonic();
+				const kal_u64 left = until > now ? until - now : 0;
+				bound.tv_sec = (time_t)(left / 1000000000u);
+				bound.tv_nsec = (long)(left % 1000000000u);
+			}
+			return __okm_futex((const int*)a1, 0 /* FUTEX_WAIT */, (int)a3, arg);
 		}
 		return __okm_futex((const int*)a1, (int)a2, (int)a3, arg);
 	}
@@ -3328,6 +3385,7 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 	/* Every one of these is okm_net.c's, which holds the whole of the deferral
 	 * that BSD's `socket' and openkal's `kal_conn_open' differ by. */
 	case SYS_socket:  return okm_sock_open((int)a1, (int)a2, (int)a3);
+	case SYS_socketpair: return okm_sock_pair((int)a1, (int)a2, (int)a3, (int*)a4);
 	case SYS_bind:    return okm_sock_bind((int)a1, (const void*)a2, (unsigned)a3);
 	case SYS_listen:  return okm_sock_listen((int)a1, (int)a2);
 #ifdef SYS_accept
@@ -3537,6 +3595,17 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 #endif
 	case SYS_getuid: case SYS_geteuid: case SYS_getgid: case SYS_getegid:
 		return 1000;
+	/* The groups are the one `getgid' answers (0.32.5). */
+#ifdef SYS_getgroups32
+	case SYS_getgroups32:
+#else
+	case SYS_getgroups:
+#endif
+		if ((int)a1 < 0) return -EINVAL;
+		if ((int)a1 == 0) return 1;
+		if (!a2) return -EFAULT;
+		*(gid_t*)a2 = 1000;
+		return 1;
 
 	/* `getpgrp' HANDED A NEGATED ERROR TO ITS CALLER AS A PROCESS GROUP.
 	 *
@@ -3784,13 +3853,13 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 	}
 #ifdef SYS_sigaltstack
 	/* A handler runs on the stack of the context it interrupts, so an alternate stack cannot be
-	 * installed; asked for, none is. */
+	 * installed, and who asks about one is told that there is no such thing (0.32.5). From 0.32.4
+	 * the enquiry answered that none was installed, which a program reads as an invitation: Rust's
+	 * start then maps one, asks for a guard page below it and ends where it has none, before
+	 * `main'. To have none is granted. */
 	case SYS_sigaltstack: {
 		const stack_t* const want = (const void*)a1;
-		stack_t* const old = (void*)a2;
-		if (want && !(want->ss_flags & SS_DISABLE)) return -ENOSYS;
-		if (old) *old = (stack_t){ .ss_flags = SS_DISABLE };
-		return 0;
+		return want && (want->ss_flags & SS_DISABLE) && !a2 ? 0 : -ENOSYS;
 	}
 #endif
 	case SYS_rt_sigreturn: return -ENOSYS;

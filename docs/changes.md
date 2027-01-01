@@ -2,6 +2,29 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.32.5 changes
+
+What a shell and its jobs, Rust's standard library and libuv asked and were refused.
+
+- **A request ends a copy of the program.** After `fork` the copy asks openkal for its requests again, which are its own (openkal 0.27.10,
+  entry 88; openkal-linux 0.28.19, openkal-macos 0.25.12, okrun 0.10.11). It waited upon the original's word, which nobody changed in the copy, so
+  `sleep 3 & kill $!; wait $!` of a shell took three seconds and answered 0. One that comes while the copy is made is not lost.
+- **A program of Rust's reaches its `main`.** `sigaltstack` answers an enquiry with `ENOSYS`, as before 0.32.4, which said that no stack was
+  installed: Rust's start then made one, asked for a guard page below it and ended where it had none.
+- **Memory that was reserved is opened.** `mprotect` of anonymous memory to read and write is granted, for it is read and written.
+- **`SYS_futex` has the forms with a mask**, `FUTEX_WAIT_BITSET` and `FUTEX_WAKE_BITSET`, with a bound that is a time of the steady clock or of
+  the day's. They answered `ENOSYS`, and a program of Rust's with two threads computed for ever. A wake with a mask other than all ones
+  wakes every waiter, which looks at its word again.
+- **A wait upon a word of another value answers `EAGAIN`**, where it answered as if woken, and one with a bound of nothing `ETIMEDOUT`,
+  where it waited without a bound.
+- **`socketpair(AF_UNIX, SOCK_STREAM)`** gives two connected sockets (`kal_conn_pair`). They have no name, and no descriptor crosses them.
+- **A handler for `SIGTSTP`, `SIGTTIN`, `SIGTTOU` and `SIGCONT` is accepted**, and runs where the program raises the signal. xz sets one beside
+  those for its end, and ended where it was refused.
+- **`getgroups`** answers the one group `getgid` does. It answered `ENOSYS`, at which `id` ended.
+- **`ioctl(FIONBIO)`** sets and clears `O_NONBLOCK` of any descriptor.
+- **A directory is read again.** `rewinddir`, `seekdir` and `telldir` work, and `lseek` of a directory takes 0 and what `telldir` gave. It
+  answered `ESPIPE`, at which musl does not look: a program that read a directory twice found nothing the second time.
+
 ## What 0.32.4 changes
 
 What busybox, xz, make, Tcl and libpcre2 asked of a system and were refused.

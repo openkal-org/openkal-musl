@@ -56,6 +56,88 @@ static void *cv_waiter(void *p) {
 	return p;
 }
 
+/* THE REQUESTS A PROGRAM MAKES OF A WORD ITSELF (0.32.5), as Rust's standard library does for every lock: a wait
+ * with a mask and a time of a clock, and the reason a wait did not begin. */
+static int word;
+static long futex(int op, int value, const struct timespec *until, unsigned mask) {
+	return syscall(SYS_futex, &word, op | 128, value, until, 0, mask);
+}
+static void *word_waiter(void *p) {
+	while (__atomic_load_n(&word, __ATOMIC_ACQUIRE) == 0) futex(9, 0, 0, ~0u);
+	return p;
+}
+static void words(void) {
+	struct timespec then;
+	errno = 0;
+	check(futex(0, 7, 0, 0) == -1 && errno == EAGAIN, "a wait upon a word of another value says so");
+	errno = 0;
+	check(futex(9, 7, 0, ~0u) == -1 && errno == EAGAIN, "as does one with a mask");
+	then = (struct timespec){ 0, 0 };
+	errno = 0;
+	check(futex(0, 0, &then, 0) == -1 && errno == ETIMEDOUT, "a wait of no length is over");
+	errno = 0;
+	check(futex(9, 0, &then, ~0u) == -1 && errno == ETIMEDOUT, "as is one until a time that has passed");
+	errno = 0;
+	check(futex(9, 0, 0, 0) == -1 && errno == EINVAL, "a mask of nothing is none");
+	for (int real = 0; real < 2; real++) {
+		struct timespec now;
+		clock_gettime(real ? CLOCK_REALTIME : CLOCK_MONOTONIC, &then);
+		if ((then.tv_nsec += 60000000) >= 1000000000) then.tv_nsec -= 1000000000, then.tv_sec++;
+		errno = 0;
+		const long r = futex(9 | (real ? 256 : 0), 0, &then, ~0u);
+		clock_gettime(real ? CLOCK_REALTIME : CLOCK_MONOTONIC, &now);
+		const double late = (double)(now.tv_sec - then.tv_sec) + (double)(now.tv_nsec - then.tv_nsec) / 1e9;
+		check(r == -1 && errno == ETIMEDOUT && late > -0.005 && late < 2, real ? "and of the clock of the day" : "a wait ends at a time of the steady clock");
+	}
+	pthread_t t;
+	if (pthread_create(&t, 0, word_waiter, 0) == 0) {
+		struct timespec a_moment = { 0, 50000000 };
+		nanosleep(&a_moment, 0);
+		__atomic_store_n(&word, 1, __ATOMIC_RELEASE);
+		const long woken = futex(10, 1, 0, 4);
+		check(pthread_join(t, 0) == 0 && woken <= 1, "a wake with a mask ends a wait with one");
+	}
+}
+
+/* A DIRECTORY HAS A POSITION (0.32.5): it is read twice, left in the middle, and gone on with from an entry it gave. */
+static void again(void) {
+	enum { N = 150 };
+	char name[96];
+	check(mkdir("okm-again.dir", 0755) == 0, "a directory with many entries");
+	for (int i = 0; i < N; i++) {
+		snprintf(name, sizeof name, "okm-again.dir/an entry with a name of some length %03d", i);
+		const int fd = open(name, O_CREAT | O_WRONLY, 0644);
+		if (fd >= 0) close(fd);
+	}
+	DIR *d = opendir("okm-again.dir");
+	if (!d) { check(0, "is opened"); return; }
+	struct dirent *e;
+	int first = 0, second = 0, rest = 0;
+	while (readdir(d)) first++;
+	rewinddir(d);
+	for (int i = 0; i < 7 && readdir(d); i++) { }
+	rewinddir(d);
+	char held[256] = "";
+	long at = -1;
+	while ((e = readdir(d))) {
+		if (++second == 100) at = telldir(d);
+		if (second == 101) snprintf(held, sizeof held, "%s", e->d_name);
+	}
+	check(first >= N && second == first, "it is read again from its beginning, also from the middle");
+	seekdir(d, at);
+	e = readdir(d);
+	check(at >= 0 && e && !strcmp(e->d_name, held), "and gone on with from an entry it gave");
+	for (rest = e != 0; readdir(d); rest++) { }
+	check(rest == second - 100, "to its end");
+	check(lseek(dirfd(d), 0, SEEK_SET) == 0 && lseek(dirfd(d), 0, SEEK_CUR) == 0, "lseek says so as well");
+	closedir(d);
+	for (int i = 0; i < N; i++) {
+		snprintf(name, sizeof name, "okm-again.dir/an entry with a name of some length %03d", i);
+		unlink(name);
+	}
+	rmdir("okm-again.dir");
+}
+
 int main(int argc, char **argv, char **envp) {
 	/* The mtest protocol where a runner asked for it (tests/mtest_protocol.h). */
 	if (mtp_begin("posix")) return 0;
@@ -74,6 +156,12 @@ int main(int argc, char **argv, char **envp) {
 	setbuf(stdout, NULL);
 
 	printf("-- openkal-musl probe --\n");
+	words();
+	{
+		gid_t groups[64];
+		const int n = getgroups(0, 0);
+		check(n >= 0 && n <= 64 && getgroups(64, groups) == n && getgroups(-1, groups) == -1 && errno == EINVAL, "the program has its groups");
+	}
 
 	/* stdio, formatting */
 	char buf[128];
@@ -181,6 +269,7 @@ int main(int argc, char **argv, char **envp) {
 	while (d && (de = readdir(d))) if (strcmp(de->d_name, ".") && strcmp(de->d_name, "..")) entries++;
 	if (d) closedir(d);
 	check(entries == 2, "the directory reports both entries");
+	again();
 
 	/* READING A DIRECTORY'S MODIFICATION TIME WORKS, AND IT IS OBSERVED HERE
 	 * SEPARATELY FROM SETTING IT BECAUSE THE C++ LIBRARY ABOVE GIVES THEM ONE

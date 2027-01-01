@@ -27,7 +27,6 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
-#include <sys/utsname.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -197,8 +196,11 @@ static void itself(void)
 		check(!sigismember(&held, SIGUSR2), "a handler left by siglongjmp leaves the mask as sigsetjmp saved it");
 	}
 
-	stack_t alternate;
-	check(sigaltstack(0, &alternate) == 0 && alternate.ss_flags == SS_DISABLE, "no alternate stack is installed");
+	stack_t alternate = { 0 };
+	errno = 0;
+	if (OURS) check(sigaltstack(0, &alternate) == -1 && errno == ENOSYS && alternate.ss_flags == 0,
+	                "there is no alternate stack to ask about");
+	else check(sigaltstack(0, &alternate) == 0 && alternate.ss_flags == SS_DISABLE, "no alternate stack is installed");
 
 	errno = 0;
 	check(set(SIGKILL, count, 0) == -1 && errno == EINVAL, "no handler for SIGKILL: EINVAL");
@@ -210,8 +212,16 @@ static void itself(void)
 		errno = 0;
 		check(signal(SIGQUIT, SIG_IGN) == SIG_ERR && errno == ENOSYS, "and SIGQUIT cannot be ignored");
 		check(sigaction(SIGPIPE, 0, &was) == 0 && was.sa_handler == SIG_IGN, "SIGPIPE is ignored from the start");
+		errno = 0;
+		check(raise(SIGTSTP) != 0 && errno == ENOSYS && raise(SIGCONT) == 0, "a program is not stopped, and goes on");
 	}
 	check(signal(SIGPIPE, SIG_IGN) != SIG_ERR, "SIGPIPE may be ignored");
+	g_count = 0;
+	check(set(SIGTSTP, count, 0) == 0 && set(SIGTTIN, count, 0) == 0 && set(SIGTTOU, count, 0) == 0 && set(SIGCONT, count, 0) == 0
+	      && raise(SIGTSTP) == 0 && raise(SIGCONT) == 0 && g_count == 2, "a handler for a stop is accepted, and runs where the program raises it");
+	signal(SIGTSTP, SIG_IGN);
+	check(raise(SIGTSTP) == 0 && g_count == 2, "and one that is ignored does nothing");
+	signal(SIGTSTP, SIG_DFL), signal(SIGTTIN, SIG_DFL), signal(SIGTTOU, SIG_DFL), signal(SIGCONT, SIG_DFL);
 
 	int ends[2];
 	check(pipe(ends) == 0, "a pipe");
@@ -716,7 +726,13 @@ static void memory(void)
 	errno = 0;
 	if (OURS) check(mprotect(q, 65536, PROT_READ | PROT_EXEC) == -1 && errno == EACCES,
 	                "and it cannot be made to run");
+	errno = 0;
+	if (OURS) check(mprotect(q, 4096, PROT_NONE) == -1 && errno == ENOSYS, "a guard page is not claimed");
 	munmap(q, 65536);
+	unsigned char* const m = mmap(0, 65536, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	check(m != MAP_FAILED && mprotect(m, 65536, PROT_READ | PROT_WRITE) == 0 && m[7] == 0 && (m[7] = 5) == 5,
+	      "memory that was reserved is opened");
+	munmap(m, 65536);
 }
 
 static volatile sig_atomic_t g_forked;
@@ -764,14 +780,25 @@ static void starting(void)
 		check(OURS && errno == ENOSYS, "there is no fork here (ENOSYS)");
 	}
 
-	/* IN AN IMAGE THE RUNNER TAKES THE REQUESTS AND GIVES THE IMAGE A WORD OF ITS OWN, which a
-	 * task of the runner sets; a copy made by `fork' has no such task and is told nothing
-	 * (openkal-image, "When the program is asked to end"). */
-	struct utsname system_name;
-	if (uname(&system_name) == 0 && !strcmp(system_name.sysname, "openkal")) {
-		printf("skip: a copy of an image is told of no request\n");
-		return;
+	/* A copy has taken no request over: one ends it, whatever the program did with its own, and however
+	 * early it comes. In an image this is so since okrun 0.10.11 (openkal-linux 0.28.19). */
+	set(SIGTERM, SIG_DFL, 0);
+	int ended_so = 0;
+	for (int i = 0; i < 40; i++) {
+		const pid_t one = fork();
+		if (one == 0) {
+			if (i % 2) for (const double until = now() + 5; now() < until;) { }
+			sleep(5);
+			_exit(3);
+		}
+		if (one < 0) break;
+		if (i % 4 > 1) pause_ms(5);
+		kill(one, SIGTERM);
+		if (waitpid(one, &status, 0) == one
+		    && (WIFSIGNALED(status) ? WTERMSIG(status) == SIGTERM : WEXITSTATUS(status) == 128 + SIGTERM)) ended_so++;
+		else break;
 	}
+	check(copy < 0 || ended_so == 40, "a request ends a copy of the program, at once or later");
 
 	/* A copy starts with nothing pending and its own requests. */
 	set(SIGTERM, count, 0);

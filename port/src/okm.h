@@ -137,6 +137,9 @@ struct okm_desc {
 	struct kal_dir  dir;
 	kal_uintptr  iter;           /* directory enumeration, when begun          */
 	int          iter_open;
+	/* The position of a directory (0.32.5): how many entries were given, and how many are
+	 * passed over once the enumeration begins anew. */
+	int64_t      given, skips;
 	int          path_slot;      /* index into the directory-name pool, or -1  */
 	/* One entry read from the iterator and not yet delivered. openkal has no
 	 * operation that returns an entry to an iterator, so an entry that does
@@ -208,6 +211,7 @@ void okm_map_leave(void);                /* every one of them (okm_region.c) */
 long okm_region_map(size_t len);
 int  okm_region_unmap(void* addr, size_t len, long* result);
 int  okm_region_advise(void* addr, size_t len, int advice, long* result);
+int  okm_region_open(void* addr, size_t len, long* result);
 int  okm_fd_bind(int fd, int kind, kal_uintptr stream,
                  struct kal_file file, struct kal_dir dir, int flags);
 int  okm_fd_dup(int fd, int newfd, int cloexec); /* newfd < 0: lowest free     */
@@ -407,6 +411,7 @@ kal_uintptr okm_open_flags(int open_flags);
  * Every one of these returns 0 or a count, or a negated errno value, which is
  * the convention the dispatcher in okm_syscall.c passes straight through. */
 int  okm_sock_open   (int domain, int type, int protocol);
+int  okm_sock_pair   (int domain, int type, int protocol, int fd[2]);
 int  okm_sock_bind   (int fd, const void* addr, unsigned len);
 int  okm_sock_listen (int fd, int backlog);
 int  okm_sock_accept (int fd, void* addr, unsigned* len, int flags);

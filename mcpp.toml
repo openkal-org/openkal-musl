@@ -1,7 +1,7 @@
 [package]
 namespace   = "mcpplibs"
 name        = "openkal-musl"
-version     = "0.32.4"
+version     = "0.32.5"
 # `embed' and `exclude' on a dependency edge (the allocator, below) are mcpp
 # 2026.11.2.1's; an older engine refuses the edge rather than building a C
 # library without its allocator.
@@ -124,8 +124,8 @@ inotify_add_watch = { form = "link", note = "as timerfd_create" }
 inotify_rm_watch  = { form = "link", note = "as timerfd_create" }
 
 # Reported to the caller, which can read the value and act on it.
-mprotect  = { form = "enosys", note = "openkal has no operation upon a mapping's protection; musl asks for a guard page and proceeds without one when told this. With PROT_EXEC it is EACCES" }
-sigaction = { form = "enosys", note = "a handler or SIG_IGN for a signal that happens to the program (SIGSEGV and its like, SIGQUIT, the stops, SIGWINCH), and for SIGINT, SIGTERM and SIGHUP where openkal reports no requests; openkal delivers no signal" }
+mprotect  = { form = "enosys", note = "openkal has no operation upon a mapping's protection; musl asks for a guard page and proceeds without one when told this. Anonymous memory mapped here is read and written, and a request to make it so is granted (0.32.5). With PROT_EXEC it is EACCES" }
+sigaction = { form = "enosys", note = "a handler or SIG_IGN for a signal that happens to the program (SIGSEGV and its like, SIGQUIT, SIGWINCH), and for SIGINT, SIGTERM and SIGHUP where openkal reports no requests; openkal delivers no signal" }
 chmod     = { form = "enosys", note = "a request whose read or write bits differ from what stat already reports; a capability-oriented environment has no principal for a permission to name" }
 fchmodat  = { form = "enosys", note = "as chmod" }
 chown     = { form = "enosys", note = "a capability-oriented environment has no principal for an owner to name" }

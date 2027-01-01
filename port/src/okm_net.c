@@ -81,6 +81,7 @@ extern __typeof(kal_conn_listen)         kal_conn_listen         __attribute__((
 extern __typeof(kal_conn_accept)         kal_conn_accept         __attribute__((__weak__));
 extern __typeof(kal_conn_shutdown)       kal_conn_shutdown       __attribute__((__weak__));
 extern __typeof(kal_conn_endpoint)       kal_conn_endpoint       __attribute__((__weak__));
+extern __typeof(kal_conn_pair)           kal_conn_pair           __attribute__((__weak__));
 
 extern __typeof(kal_datagram_open)      kal_datagram_open      __attribute__((__weak__));
 extern __typeof(kal_datagram_local)     kal_datagram_local     __attribute__((__weak__));
@@ -572,6 +573,33 @@ static int adopt(struct kal_conn c, int flags)
 	return fd;
 }
 
+/* TWO THAT ARE CONNECTED TO EACH OTHER (0.32.5), which openkal has since 0.27 (`kal_conn_pair',
+ * the stream shape). AF_UNIX is the family that has such a pair, and this is all there is of it:
+ * neither has a name, and no descriptor crosses one. Datagrams are not had in pairs. */
+int okm_sock_pair(int domain, int type, int protocol, int fd[2])
+{
+	if (domain != AF_UNIX) return domain == AF_INET || domain == AF_INET6 ? -EOPNOTSUPP : -EAFNOSUPPORT;
+	if ((type & ~(SOCK_CLOEXEC | SOCK_NONBLOCK)) != SOCK_STREAM) return -ESOCKTNOSUPPORT;
+	if (protocol) return -EPROTONOSUPPORT;
+	if (!fd) return -EFAULT;
+	if (!kal_conn_pair) return -ENOSYS;
+	if ((type & SOCK_NONBLOCK) && !okm_can_bound()) return -ENOSYS;
+
+	struct kal_conn end[2];
+	const int e = kal_conn_pair(0, &end[0], &end[1]);
+	if (e != kal_ok) return -okm_errno(e);
+	const int flags = (type & SOCK_NONBLOCK ? O_NONBLOCK : 0) | (type & SOCK_CLOEXEC ? O_CLOEXEC : 0);
+	okm_lock();
+	const int one = adopt(end[0], flags);
+	if (one < 0) { okm_unlock(); kal_close((struct kal_handle){KAL_KIND_CONN, end[1].h}); return one; }
+	const int other = adopt(end[1], flags);
+	if (other < 0) { okm_fd_release(one); okm_unlock(); return other; }
+	g_sock[okm_desc_of(one)->sock].domain = g_sock[okm_desc_of(other)->sock].domain = AF_UNIX;
+	okm_unlock();
+	fd[0] = one, fd[1] = other;
+	return 0;
+}
+
 int okm_sock_accept(int fd, void* addr, unsigned* len, int flags)
 {
 	struct okm_desc* d = okm_desc_of(fd);
@@ -688,6 +716,16 @@ int okm_sock_name(int fd, void* addr, unsigned* len, int peer)
 
 	struct kal_endpoint ep;
 	int e = kal_err_not_supported;
+
+	/* Of a pair: the family, and no name. */
+	if (s->domain == AF_UNIX) {
+		const sa_family_t family = AF_UNIX;
+		const unsigned room = *len;
+		unsigned char* out = addr;
+		for (unsigned i = 0; i < room && i < sizeof family; i++) out[i] = ((const unsigned char*)&family)[i];
+		*len = sizeof family;
+		return 0;
+	}
 
 	/* Whoever asks where a socket is bound wants the port, so one that `bind'
 	 * left to the environment is chosen now. */

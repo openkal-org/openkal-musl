@@ -320,7 +320,7 @@ static void desc_release(int d)
 		else close_owned(p);
 	}
 	if (p->path_slot >= 0) { path_slot_clear(p->path_slot); g_dirpath_used[p->path_slot] = 0; }
-	p->kind = OKM_FREE; p->iter = 0; p->iter_open = 0; p->path_slot = -1;
+	p->kind = OKM_FREE; p->iter = 0; p->iter_open = 0; p->given = p->skips = 0; p->path_slot = -1;
 	p->pending = 0; p->sock = -1; p->ahead = 0; p->ahead_eof = 0;
 }
 
@@ -378,7 +378,7 @@ int okm_fd_bind(int fd, int kind, kal_uintptr stream,
 	if (d < 0) return -ENFILE;
 	struct okm_desc* p = &g_desc[d];
 	p->kind = kind; p->flags = flags; p->stream = stream;
-	p->file = file; p->dir = dir; p->iter = 0; p->iter_open = 0;
+	p->file = file; p->dir = dir; p->iter = 0; p->iter_open = 0; p->given = p->skips = 0;
 	p->path_slot = -1; p->pending = 0;
 	p->sock = -1; p->ahead = 0; p->ahead_eof = 0;
 	if (g_fd[fd].desc >= 0) desc_release(g_fd[fd].desc);

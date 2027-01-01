@@ -363,6 +363,11 @@ syscall_arg_t __okm_futex(const int* addr, int op, int val, const struct timespe
 			? (kal_u64)t->tv_sec * 1000000000u + (kal_u64)t->tv_nsec
 			: 0;
 		okm_stat_add(OKM_STAT_FUTEX_WAITS, 1);
+		/* A word that holds something else is said to (0.32.5), as the kernel says it: a
+		 * program that makes this request itself tells it from a wake. And a bound that is
+		 * none is over, where openkal's none is a wait with no bound. */
+		if (__atomic_load_n(addr, __ATOMIC_SEQ_CST) != val) return -EAGAIN;
+		if (t && !ns) return -ETIMEDOUT;
 		if (__okm_sig_waits()) return wait_in_steps(addr, (kal_u32)val, ns);
 		const int e = okm_task_wait((const kal_u32*)addr, (kal_u32)val, ns);
 		if (e == kal_ok) return 0;
