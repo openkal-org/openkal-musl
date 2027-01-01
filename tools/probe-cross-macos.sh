@@ -166,11 +166,13 @@ set -e
 # openkal-macos 0.21.3 adds the loader's record of the arguments and the
 # environment, for a question asked before its initialiser ran (an initialiser
 # linked ahead of it, as this library's own is in the hosted arrangement).
+# openkal-macos 0.25.13 adds, on 64-bit ARM, what finds the port of a context by its
+# number: a handler interrupts the first one by it (kal_task_interrupt, openkal 0.27.12).
 # The linker stops naming undefined symbols at twenty unless told otherwise, so
 # it is told.
 expected=$'_NSAddImage\n_NSAddressOfSymbol\n_NSLookupSymbolInImage\n__NSGetArgc\n__NSGetArgv\n__NSGetEnviron\n__dyld_atfork_parent\n__dyld_atfork_prepare\n__dyld_fork_child\n__libc_fork_child\n__libc_fork_parent\n__libc_fork_prepare\n__mach_fork_child\n__malloc_fork_child\n__malloc_fork_parent\n__malloc_fork_prepare\n__pthread_atfork_child\n__pthread_atfork_parent\n__pthread_atfork_prepare\n_clock_gettime_nsec_np\n_pthread_create_from_mach_thread\n_pthread_set_qos_class_self_np\n_pthread_threadid_np'
 if [ "${triple%%-*}" = arm64 ]; then
-    expected=$'_NSAddImage\n_NSAddressOfSymbol\n_NSLookupSymbolInImage\n__NSGetArgc\n__NSGetArgv\n__NSGetEnviron\n__dyld_atfork_parent\n__dyld_atfork_prepare\n__dyld_fork_child\n__libc_fork_child\n__libc_fork_parent\n__libc_fork_prepare\n__mach_fork_child\n__malloc_fork_child\n__malloc_fork_parent\n__malloc_fork_prepare\n__pthread_atfork_child\n__pthread_atfork_parent\n__pthread_atfork_prepare\n__pthread_self\n_clock_gettime_nsec_np\n_pthread_create_from_mach_thread\n_pthread_get_stackaddr_np\n_pthread_get_stacksize_np\n_pthread_set_qos_class_self_np\n_pthread_threadid_np'
+    expected=$'_NSAddImage\n_NSAddressOfSymbol\n_NSLookupSymbolInImage\n__NSGetArgc\n__NSGetArgv\n__NSGetEnviron\n__dyld_atfork_parent\n__dyld_atfork_prepare\n__dyld_fork_child\n__libc_fork_child\n__libc_fork_parent\n__libc_fork_prepare\n__mach_fork_child\n__malloc_fork_child\n__malloc_fork_parent\n__malloc_fork_prepare\n__pthread_atfork_child\n__pthread_atfork_parent\n__pthread_atfork_prepare\n__pthread_self\n_clock_gettime_nsec_np\n_mach_port_deallocate\n_mach_task_self_\n_mach_thread_self\n_pthread_create_from_mach_thread\n_pthread_get_stackaddr_np\n_pthread_get_stacksize_np\n_pthread_set_qos_class_self_np\n_pthread_threadid_np\n_task_threads\n_thread_info\n_vm_deallocate'
 fi
 echo "probe: names this system supplies:"
 printf '  %s\n' $undef
