@@ -88,6 +88,18 @@ static void pause_ms(int ms)
 	}
 }
 
+/* A function that calls none and keeps what it computes with in memory: beneath the stack pointer, where the convention of x86-64 lets it. */
+__attribute__((noinline)) static unsigned long kept_in_memory(unsigned long from)
+{
+	volatile unsigned long at[12];
+	unsigned long lost = 0;
+	for (unsigned long round = from; round < from + 20000; round++) {
+		for (unsigned i = 0; i < 12; i++) at[i] = round * 31 + i;
+		for (unsigned i = 0; i < 12; i++) lost += at[i] != round * 31 + i;
+	}
+	return lost;
+}
+
 static volatile sig_atomic_t g_count, g_signal, g_code, g_blocked_inside, g_self_blocked;
 static pthread_t g_where;
 
@@ -595,6 +607,17 @@ static int mode(const char* what)
 		setitimer(ITIMER_REAL, &none, 0);
 		return g_count >= 100 ? 5 : 6;
 	}
+	if (!strcmp(what, "--request-in-memory")) {
+		set(SIGALRM, count, 0);
+		const struct itimerval often = { { 0, 1000 }, { 0, 1000 } }, none = { { 0, 0 }, { 0, 0 } };
+		if (write(1, "ready\n", 6) != 6) return 2;
+		setitimer(ITIMER_REAL, &often, 0);
+		const double start = now();
+		unsigned long lost = 0;
+		for (unsigned long from = 0; g_count < 300 && now() - start < 10; from += 20000) lost += kept_in_memory(from);
+		setitimer(ITIMER_REAL, &none, 0);
+		return lost ? 8 : g_count >= 300 ? 5 : 6;
+	}
 	if (!strcmp(what, "--alarm-computing")) {
 		if (write(1, "ready\n", 6) != 6) return 2;
 		alarm(1);
@@ -669,6 +692,8 @@ static void endings(const char* self)
 	check(WIFEXITED(s) && WEXITSTATUS(s) == 5, "one that is held back interrupts nothing, and comes as it is let");
 	s = ended(self, "--request-calling", 0);
 	check(WIFEXITED(s) && WEXITSTATUS(s) == 5, "a program that calls and allocates is interrupted hundreds of times and goes on");
+	s = ended(self, "--request-in-memory", 0);
+	check(WIFEXITED(s) && WEXITSTATUS(s) == 5, "what a function that calls none keeps in memory is there after it was interrupted");
 	s = ended(self, "--pipe", 0);
 	check(WIFSIGNALED(s) ? WTERMSIG(s) == SIGPIPE : WEXITSTATUS(s) == 128 + SIGPIPE,
 	      "with SIGPIPE at its default a write nobody reads ends the program");

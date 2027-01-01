@@ -8,6 +8,8 @@ Newest first, as the README kept them before it was shortened; the README states
   `SIGALRM` interrupt the first thread where its own code runs, also inside of `malloc` or `printf`, as on a system with signals. Ctrl-C ended a
   computation only where it had no handler; one of an interpreter's or of a solver's that has one was heard when it was over. Over an implementation without
   the operation the handler runs at the next call, as before. [Design notes](design.md#signals).
+- **An image is compiled without a red zone**, the 128 bytes beneath the stack pointer that the convention of x86-64 gives a function which calls
+  none: Windows writes there as it interrupts a program. This library states it for itself, and openkal-platform 0.34.11 for the program.
 - **What it costs**: 0.6 ns for a call in a program without handlers, 7 ns in one that has one.
 
 ## What 0.32.5 changes
