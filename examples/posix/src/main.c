@@ -99,6 +99,45 @@ static void words(void) {
 	}
 }
 
+/* A DIRECTORY HAS A POSITION (0.32.5): it is read twice, left in the middle, and gone on with from an entry it gave. */
+static void again(void) {
+	enum { N = 150 };
+	char name[96];
+	check(mkdir("okm-again.dir", 0755) == 0, "a directory with many entries");
+	for (int i = 0; i < N; i++) {
+		snprintf(name, sizeof name, "okm-again.dir/an entry with a name of some length %03d", i);
+		const int fd = open(name, O_CREAT | O_WRONLY, 0644);
+		if (fd >= 0) close(fd);
+	}
+	DIR *d = opendir("okm-again.dir");
+	if (!d) { check(0, "is opened"); return; }
+	struct dirent *e;
+	int first = 0, second = 0, rest = 0;
+	while (readdir(d)) first++;
+	rewinddir(d);
+	for (int i = 0; i < 7 && readdir(d); i++) { }
+	rewinddir(d);
+	char held[256] = "";
+	long at = -1;
+	while ((e = readdir(d))) {
+		if (++second == 100) at = telldir(d);
+		if (second == 101) snprintf(held, sizeof held, "%s", e->d_name);
+	}
+	check(first >= N && second == first, "it is read again from its beginning, also from the middle");
+	seekdir(d, at);
+	e = readdir(d);
+	check(at >= 0 && e && !strcmp(e->d_name, held), "and gone on with from an entry it gave");
+	for (rest = e != 0; readdir(d); rest++) { }
+	check(rest == second - 100, "to its end");
+	check(lseek(dirfd(d), 0, SEEK_SET) == 0 && lseek(dirfd(d), 0, SEEK_CUR) == 0, "lseek says so as well");
+	closedir(d);
+	for (int i = 0; i < N; i++) {
+		snprintf(name, sizeof name, "okm-again.dir/an entry with a name of some length %03d", i);
+		unlink(name);
+	}
+	rmdir("okm-again.dir");
+}
+
 int main(int argc, char **argv, char **envp) {
 	/* The mtest protocol where a runner asked for it (tests/mtest_protocol.h). */
 	if (mtp_begin("posix")) return 0;
@@ -225,6 +264,7 @@ int main(int argc, char **argv, char **envp) {
 	while (d && (de = readdir(d))) if (strcmp(de->d_name, ".") && strcmp(de->d_name, "..")) entries++;
 	if (d) closedir(d);
 	check(entries == 2, "the directory reports both entries");
+	again();
 
 	/* READING A DIRECTORY'S MODIFICATION TIME WORKS, AND IT IS OBSERVED HERE
 	 * SEPARATELY FROM SETTING IT BECAUSE THE C++ LIBRARY ABOVE GIVES THEM ONE

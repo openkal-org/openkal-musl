@@ -16,6 +16,8 @@ What a shell and its jobs, Rust's standard library and libuv asked and were refu
   where it waited without a bound.
 - **`socketpair(AF_UNIX, SOCK_STREAM)`** gives two connected sockets (`kal_conn_pair`). They have no name, and no descriptor crosses them.
 - **`ioctl(FIONBIO)`** sets and clears `O_NONBLOCK` of any descriptor.
+- **A directory is read again.** `rewinddir`, `seekdir` and `telldir` work, and `lseek` of a directory takes 0 and what `telldir` gave. It
+  answered `ESPIPE`, at which musl does not look: a program that read a directory twice found nothing the second time.
 
 ## What 0.32.4 changes
 

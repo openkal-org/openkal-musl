@@ -137,6 +137,9 @@ struct okm_desc {
 	struct kal_dir  dir;
 	kal_uintptr  iter;           /* directory enumeration, when begun          */
 	int          iter_open;
+	/* The position of a directory (0.32.5): how many entries were given, and how many are
+	 * passed over once the enumeration begins anew. */
+	int64_t      given, skips;
 	int          path_slot;      /* index into the directory-name pool, or -1  */
 	/* One entry read from the iterator and not yet delivered. openkal has no
 	 * operation that returns an entry to an iterator, so an entry that does

@@ -895,6 +895,25 @@ static int okm_winsize_get(struct kal_stream s, struct winsize* w)
 	return 0;
 }
 
+/* A DIRECTORY IS READ AGAIN FROM ITS BEGINNING, OR FROM AN ENTRY IT GAVE (0.32.5). `rewinddir' and
+ * `seekdir' ask with `lseek' and look at no answer, so a program that read a directory twice found
+ * nothing the second time. An iterator has no position and is released by its end, so what is left of
+ * it is read, and the next enumeration passes over as many entries as the position says. */
+static syscall_arg_t seek_directory(struct okm_desc* d, int64_t at, int whence)
+{
+	if (whence == SEEK_CUR && at == 0) return (syscall_arg_t)(d->iter_open ? d->given : d->skips);
+	if (whence != SEEK_SET || at < 0) return -EINVAL;
+	char name[256];
+	while (d->iter_open && d->iter) {
+		kal_uintptr len = 0;
+		int kind = 0;
+		const int e = okm_fs_list_next(d->dir, &d->iter, name, sizeof name, &len, &kind);
+		if (e != kal_ok && e != kal_err_not_found) return -okm_errno(e);
+	}
+	d->iter = 0, d->iter_open = 0, d->pending = 0, d->given = 0, d->skips = at;
+	return (syscall_arg_t)at;
+}
+
 static syscall_arg_t do_getdents(int fd, void* buf, size_t cap)
 {
 	struct okm_desc* d = okm_desc_of(fd);
@@ -928,6 +947,7 @@ static syscall_arg_t do_getdents(int fd, void* buf, size_t cap)
 			if (len >= sizeof held) continue;       /* a name this layer cannot carry */
 			held[len] = 0;
 			name = held;
+			if (d->given < d->skips) { d->given++; continue; }
 		}
 
 		const size_t need = (sizeof(struct linux_dirent64) + len + 1 + 7) & ~(size_t)7;
@@ -949,7 +969,7 @@ static syscall_arg_t do_getdents(int fd, void* buf, size_t cap)
 
 		struct linux_dirent64* out = (void*)((char*)buf + used);
 		out->d_ino = 1;
-		out->d_off = (int64_t)(used + need);
+		out->d_off = ++d->given;    /* where the next one is, for `telldir' */
 		out->d_reclen = (uint16_t)need;
 		out->d_type = kind == kal_node_directory ? DT_DIR
 		            : kind == kal_node_file      ? DT_REG
@@ -2427,9 +2447,13 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 		struct okm_desc* d = okm_desc_of((int)a1);
 		if (!d) return -EBADF;
 		kal_u64 at = 0;
-		if (d->kind != OKM_NULL) {
+		const int64_t to = (int64_t)(((uint64_t)(uint32_t)a2 << 32) | (uint32_t)a3);
+		if (d->kind == OKM_DIR) {
+			const syscall_arg_t r = seek_directory(d, to, (int)a5);
+			if (r < 0) return r;
+			at = (kal_u64)r;
+		} else if (d->kind != OKM_NULL) {
 			if (d->kind != OKM_FILE) return -ESPIPE;
-			const int64_t to = (int64_t)(((uint64_t)(uint32_t)a2 << 32) | (uint32_t)a3);
 			const int e = okm_fs_seek(d->file, to, (int)a5, &at);
 			if (e != kal_ok) return -okm_errno(e);
 		}
@@ -2441,6 +2465,7 @@ syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
 		struct okm_desc* d = okm_desc_of((int)a1);
 		if (!d) return -EBADF;
 		if (d->kind == OKM_NULL) return 0;
+		if (d->kind == OKM_DIR) return seek_directory(d, (int64_t)a2, (int)a3);
 		if (d->kind != OKM_FILE) return -ESPIPE;
 		kal_u64 at = 0;
 		const int e = okm_fs_seek(d->file, (int64_t)a2, (int)a3, &at);
