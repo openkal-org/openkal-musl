@@ -55,6 +55,9 @@ watch() {   # watch <seconds> <command>...
     ( sleep "$seconds"; kill -9 "$pid" 2> /dev/null ) & local guard=$!
     wait "$pid"; local status=$?
     kill "$guard" 2> /dev/null || true
+    # Its end is waited for: told of it later, the shell of macOS (3.2) had a write of its own
+    # interrupted, and a probe that had passed was a failure for the `echo' that said so.
+    wait "$guard" 2> /dev/null || true
     return $status
 }
 
