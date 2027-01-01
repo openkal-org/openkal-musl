@@ -72,6 +72,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 #include "../../../tests/mtest_protocol.h"
 
@@ -529,7 +530,10 @@ int main(int argc, char** argv)
 			int st = 0;
 			long spins = 0;
 			pid_t r;
-			while ((r = waitpid(pid, &st, WNOHANG)) == 0 && spins < 100000) spins++;
+			/* Bounded by time and not by a count: how many answers 400 ms
+			 * hold is the implementation's. */
+			const time_t until = time(NULL) + 20;
+			while ((r = waitpid(pid, &st, WNOHANG)) == 0 && time(NULL) < until) spins++;
 			/* THE CRITERION IS THAT THE CALLER GOT CONTROL BACK, which is
 			 * what a count greater than zero states and what a count of exactly
 			 * one would not distinguish from having blocked once. */
@@ -564,7 +568,8 @@ int main(int argc, char** argv)
 			int st = 0;
 			long spins = 0;
 			pid_t r;
-			while ((r = waitpid(-1, &st, WNOHANG)) == 0 && spins < 100000) spins++;
+			const time_t until = time(NULL) + 20;
+			while ((r = waitpid(-1, &st, WNOHANG)) == 0 && time(NULL) < until) spins++;
 			if (r != quick)
 				printf("   waitpid(-1, WNOHANG) reported %d; the one that finished"
 				       " first was %d and the other was %d\n",
