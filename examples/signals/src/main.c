@@ -54,6 +54,16 @@ kal_duration __wrap_kal_time_monotonic(void)
 }
 #endif
 
+/* Whether a handler runs in a program that computes and makes no call: on every system of its own, and
+ * here where openkal runs a function in another context (0.27.12). */
+#if OURS
+#include <openkal/task.h>
+#include <openkal/version.h>
+static int interrupts(void) { return (kal_props(KAL_IFACE_TASK) >> 5) & 1; }
+#else
+static int interrupts(void) { return 1; }
+#endif
+
 static int failures;
 static void check(int ok, const char* what)
 {
@@ -519,6 +529,72 @@ static int mode(const char* what)
 		while (!g_count && now() - start < 5) pause_ms(20);
 		return g_count == 1 && g_signal == SIGHUP ? 5 : 6;
 	}
+	if (!strcmp(what, "--request-computing")) {
+		/* Nothing but the handler ends the loop, and what the loop is at is as it was: the two sums are of steps that
+		 * each depend upon the one before. */
+		set(SIGTERM, count, 0);
+		if (write(1, "ready\n", 6) != 6) return 2;
+		volatile unsigned seed = 1;
+		for (unsigned long long round = 0; round < 30000ull; round++) {
+			unsigned whole[2] = { seed, seed };
+			double part[2] = { 1, 1 };
+			for (int k = 0; k < 2; k++)
+				for (int i = 0; i < 20000; i++) {
+					whole[k] = whole[k] * 1664525u + 1013904223u;
+					part[k] = part[k] * 0.999 + (double)(whole[k] & 1023u);
+				}
+			if (whole[0] != whole[1] || part[0] != part[1]) return 8;
+			if (g_count) return g_count == 1 && g_signal == SIGTERM ? 5 : 7;
+		}
+		return 9;
+	}
+	if (!strcmp(what, "--request-leaves")) {
+		/* The handler does not return: the program is at the beginning of its loop again, and is interrupted there as before. */
+		static volatile int left;
+		set(SIGALRM, jump, 0);
+		const struct itimerval often = { { 0, 20000 }, { 0, 20000 } };
+		if (write(1, "ready\n", 6) != 6) return 2;
+		setitimer(ITIMER_REAL, &often, 0);
+		if (sigsetjmp(g_back, 1)) left++;
+		if (left == 20) return 5;
+		for (volatile unsigned long long i = 0; i < 20000000000ull; i++) { }
+		return 9;
+	}
+	if (!strcmp(what, "--request-blocked")) {
+		/* One the program holds back does not interrupt it, and is there as it lets it come. */
+		sigset_t one, before;
+		sigemptyset(&one);
+		sigaddset(&one, SIGTERM);
+		set(SIGTERM, count, 0);
+		sigprocmask(SIG_BLOCK, &one, &before);
+		if (write(1, "ready\n", 6) != 6) return 2;
+		const double start = now();
+		while (now() - start < 1) { }
+		if (g_count) return 7;
+		sigprocmask(SIG_SETMASK, &before, 0);
+		return g_count == 1 ? 5 : 6;
+	}
+	if (!strcmp(what, "--request-calling")) {
+		/* Between calls, in them, and in the library above its calls: each comes once. */
+		set(SIGALRM, count, 0);
+		const struct itimerval often = { { 0, 2000 }, { 0, 2000 } }, none = { { 0, 0 }, { 0, 0 } };
+		if (write(1, "ready\n", 6) != 6) return 2;
+		setitimer(ITIMER_REAL, &often, 0);
+		const double start = now();
+		unsigned long long sum = 0;
+		while (now() - start < 1.5) {
+			char text[64];
+			char* const some = malloc(1 + sum % 4096);
+			if (!some) return 3;
+			some[0] = (char)sum;
+			snprintf(text, sizeof text, "%d %.6f %p", g_count, (double)sum / 3, (void*)some);
+			for (char* p = text; *p; p++) sum += (unsigned char)*p;
+			free(some);
+			getppid();
+		}
+		setitimer(ITIMER_REAL, &none, 0);
+		return g_count >= 100 ? 5 : 6;
+	}
 	if (!strcmp(what, "--alarm-computing")) {
 		if (write(1, "ready\n", 6) != 6) return 2;
 		alarm(1);
@@ -583,6 +659,16 @@ static void endings(const char* self)
 	check(WIFEXITED(s) && WEXITSTATUS(s) == 7, "one that is ignored ends nothing");
 	s = ended(self, "--hangup-only", "HUP");
 	check(WIFEXITED(s) && WEXITSTATUS(s) == 5, "a handler for SIGHUP alone is the one that runs");
+	s = ended(self, "--request-computing", "TERM");
+	check(WIFEXITED(s) && WEXITSTATUS(s) == (interrupts() ? 5 : 9), "a handler runs in a program that computes and makes no call");
+	if (interrupts()) {
+		s = ended(self, "--request-leaves", 0);
+		check(WIFEXITED(s) && WEXITSTATUS(s) == 5, "and may leave by siglongjmp, twenty times over");
+	}
+	s = ended(self, "--request-blocked", "TERM");
+	check(WIFEXITED(s) && WEXITSTATUS(s) == 5, "one that is held back interrupts nothing, and comes as it is let");
+	s = ended(self, "--request-calling", 0);
+	check(WIFEXITED(s) && WEXITSTATUS(s) == 5, "a program that calls and allocates is interrupted hundreds of times and goes on");
 	s = ended(self, "--pipe", 0);
 	check(WIFSIGNALED(s) ? WTERMSIG(s) == SIGPIPE : WEXITSTATUS(s) == 128 + SIGPIPE,
 	      "with SIGPIPE at its default a write nobody reads ends the program");

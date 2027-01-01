@@ -1,12 +1,13 @@
 /* Signals (0.32.4).
  *
- * openkal delivers none: a running program is not interrupted. What it offers is
+ * openkal delivers none. What it offers is
  * a word that counts the requests to end the program
  * (`kal_process_stop_requested'), the end of a program it started and a clock,
  * and beside them there are the signals a program causes itself. So the dispositions and
  * the masks are kept here, and a handler runs where this library is entered: at
  * a system call, and inside a wait, which is made in steps of at most fifty
- * milliseconds while something can arrive. A program that installs nothing and
+ * milliseconds while something can arrive. In a program that computes and makes no
+ * call it runs where openkal runs a function in another context (`reach_first', 0.32.6). A program that installs nothing and
  * waits for nothing of this kind runs none of it. docs/design.md states what a
  * program gets and what it does not.
  *
@@ -63,6 +64,11 @@ static const kal_u32* g_stop;                /* openkal's word, once requests ar
 static kal_u32 g_seen;
 static int g_standing;                       /* execve: this image waits for the one it became */
 static int g_copied;                         /* a copy whose original was asked before it was made */
+
+/* THE FIRST CONTEXT, AND WHETHER ITS OWN CODE RUNS: the program's, and not a call of this library's. It says so itself as a
+ * call begins and ends, from when something can arrive on; so 0 is also `not said yet'. */
+static kal_uintptr g_first_is;
+static volatile int g_outside;
 
 /* Nonzero once something may have to be delivered; the dispatcher looks no further while it is zero. */
 volatile int __okm_sig_live;
@@ -132,6 +138,8 @@ static void alarm_due(void)
 		alarm_changed();
 }
 
+static void reach_first(int sig);
+
 static void timer(void* arg)
 {
 	(void)arg;
@@ -144,8 +152,8 @@ static void timer(void* arg)
 			if (now < at) bound = at - now;
 			else if (handler_of(SIGALRM) == (uintptr_t)SIG_DFL && !(first_blocked() & BIT(SIGALRM)))
 				kal_exit(128 + SIGALRM);
+			else { alarm_due(); reach_first(SIGALRM); continue; }    /* pending now, and the next deadline set */
 		}
-		/* A handler's deadline is taken by a context that runs it, which changes the word. */
 		if (okm_task_wait(&g_alarm_word, seen, bound) == kal_err_not_supported) return;
 	}
 }
@@ -254,9 +262,61 @@ static void observe(void)
 	pend_program(sig, SI_KERNEL);
 }
 
+/* --- a program that computes ------------------------------------------------ */
+
+/* IN THE FIRST CONTEXT, WHEREVER IT IS. Within a call of this library nothing is done: what came is looked at as the call waits
+ * or ends. Outside of one the program's own code was interrupted, or the library's above its calls, as a signal interrupts either
+ * on a system that has them: a handler may do what POSIX lets it do. */
+static void interrupted(void* unused)
+{
+	(void)unused;
+	pthread_t self = current();
+	if (!self || self != __okm_first || !g_outside) return;
+	const int kept = errno;
+	g_outside = 0;
+	__okm_sig_arrived();
+	g_outside = 1;
+	errno = kept;
+}
+
+/* Something has come that the first context has a handler for: it is interrupted where it computes. In a call it finds it itself. */
+static void reach_first(int sig)
+{
+	if (__okm_lent() || !HANDLER(handler_of(sig)) || (first_blocked() & BIT(sig))) return;
+	__atomic_thread_fence(__ATOMIC_SEQ_CST);
+	for (int again = 0; again < 100 && g_outside; again++) {
+		if (okm_task_interrupt(__atomic_load_n(&g_first_is, __ATOMIC_ACQUIRE), interrupted, 0) != kal_err_again) return;
+		kal_time_sleep(1000000);
+	}
+}
+
+/* A call begins. What the first context was at is given back to `__okm_sig_left'. */
+int __okm_sig_entered(void)
+{
+	if (g_first_is != OKM_CONTEXT_ID()) return 0;
+	const int was = g_outside;
+	g_outside = 0;
+	return was;
+}
+
+/* And is over: the program's own code goes on, unless the call was made by the library for itself. What came while nobody looked
+ * is looked at now; what comes later interrupts. */
+void __okm_sig_left(int outside)
+{
+	if (!g_first_is) {
+		if (__okm_lent() || current() != __okm_first) return;
+		__atomic_store_n(&g_first_is, OKM_CONTEXT_ID(), __ATOMIC_RELEASE);
+	} else if (g_first_is != OKM_CONTEXT_ID()) return;
+	g_outside = outside;
+	if (!outside) return;
+	__atomic_thread_fence(__ATOMIC_SEQ_CST);
+	const int asked = g_stop && !g_standing && __atomic_load_n(g_stop, __ATOMIC_ACQUIRE) != __atomic_load_n(&g_seen, __ATOMIC_ACQUIRE);
+	if (asked || ((load64(&g_pending) | load64(&__okm_first->okm_pending)) & ~__okm_first->okm_blocked)) interrupted(0);
+}
+
 /* A CONTEXT THAT WAITS ON THE WORD ALONE, so that a request no handler takes ends a program
- * that computes and makes no call, as it did before the requests were taken over. It leaves a
- * request that has a handler, or a blocked one, to a context that makes a call. */
+ * that computes and makes no call, as it did before the requests were taken over. One that has a handler is
+ * the first context's to run, which is interrupted for it where it computes; a blocked one waits. */
 static void watch(void* arg)
 {
 	(void)arg;
@@ -269,6 +329,7 @@ static void watch(void* arg)
 			const int sig = request_signal(&by_default);
 			if (!g_standing && by_default && !(first_blocked() & BIT(sig)) && claim(now))
 				end_as_asked(sig);
+			if (!g_standing && sig && !by_default) reach_first(sig);
 		}
 		if (okm_task_wait((const kal_u32*)g_stop, last, 0) == kal_err_not_supported) return;
 	}
@@ -330,6 +391,9 @@ static int run(pthread_t self, int sig)
 	const int code = g_code[sig];
 	u64 old = self->okm_blocked;
 	self->okm_blocked = old | ((a.mask | ((a.flags & SA_NODEFER) ? 0 : BIT(sig))) & ~UNBLOCKABLE);
+	/* A handler is the program's own code, wherever it is run from; it may leave without returning here. */
+	const int first = self == __okm_first, was = g_outside;
+	if (first) g_outside = 1;
 	if (a.flags & SA_SIGINFO) {
 		siginfo_t info;
 		ucontext_t context;
@@ -352,6 +416,7 @@ static int run(pthread_t self, int sig)
 	} else {
 		((void (*)(int))a.handler)(sig);
 	}
+	if (first) g_outside = was;
 	self->okm_blocked = old;
 	return (a.flags & SA_RESTART) ? 1 : 3;
 }
@@ -716,6 +781,8 @@ void __okm_sig_forked(void)
 {
 	pthread_t self = current();
 	if (self) self->okm_pending = 0;
+	g_first_is = 0;    /* the copy's context has another identity, which it says as this call ends */
+	g_outside = 0;
 	g_pending = 0;
 	g_awaited = 0;
 	g_standing = 0;

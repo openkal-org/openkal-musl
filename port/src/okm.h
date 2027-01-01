@@ -372,6 +372,8 @@ long __okm_sig_send     (int sig, int tid, int code);
 int  __okm_sig_deliver  (void);
 void __okm_sig_look     (void);
 void __okm_sig_arrived  (void);
+void __okm_sig_left     (int outside);
+int  __okm_sig_entered  (void);
 int  __okm_sig_due      (void);
 void __okm_net_forked   (void);   /* in okm_net.c */
 void __okm_sig_broken_pipe(void);
