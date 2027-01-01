@@ -428,4 +428,25 @@ static inline kal_uintptr okm_task_parallelism_asked(void)
 #define OKM_CONTEXT_ID() (kal_task_current ? kal_task_current() : (kal_uintptr)1)
 #endif  /* OKM_HAS_TASK == 2 */
 
+/* A FUNCTION IN ANOTHER CONTEXT (openkal 0.27.12), by which a handler runs in one that computes (okm_signal.c). Weak: an implementation may
+ * lack it, and a loader of before that version has no such name. */
+#if OKM_HAS_TASK
+#ifndef KAL_TASK_PROP_INTERRUPT
+#define KAL_TASK_PROP_INTERRUPT ((kal_uintptr)1u << 5)
+int kal_task_interrupt(kal_uintptr task, void (*fn)(void*), void* arg);
+#endif
+extern __typeof(kal_task_interrupt) kal_task_interrupt __attribute__((__weak__));
+static inline int okm_task_interrupt(kal_uintptr task, void (*fn)(void*), void* arg)
+{
+	return kal_task_interrupt && (kal_props(KAL_IFACE_TASK) & KAL_TASK_PROP_INTERRUPT)
+	     ? kal_task_interrupt(task, fn, arg) : kal_err_not_supported;
+}
+#else
+static inline int okm_task_interrupt(kal_uintptr task, void (*fn)(void*), void* arg)
+{
+	(void)task, (void)fn, (void)arg;
+	return kal_err_not_supported;
+}
+#endif
+
 #endif /* OKM_OPT_H */

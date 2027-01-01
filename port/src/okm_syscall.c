@@ -2239,10 +2239,8 @@ static __attribute__((__noinline__)) syscall_arg_t do_scratch_call(
 	}
 }
 
-/* Whether a handler may be run as this call begins: not one of the calls the library makes
- * for memory, for a thread's own beginning and end, or for a lock it takes, and not one
- * that settles signals itself. */
-static __attribute__((__noinline__)) void arrived(syscall_arg_t n)
+/* The calls the library makes for memory, for a thread's own beginning and end, or for a lock it takes. */
+static int of_the_library(syscall_arg_t n)
 {
 	switch (n) {
 	case SYS_futex: case SYS_sched_yield: case SYS_exit: case SYS_exit_group: case SYS_gettid:
@@ -2257,6 +2255,18 @@ static __attribute__((__noinline__)) void arrived(syscall_arg_t n)
 #ifdef SYS_futex_time64
 	case SYS_futex_time64:
 #endif
+		return 1;
+	default:
+		return 0;
+	}
+}
+
+/* Whether a handler may be run as this call begins: not one of the library's own, and not one
+ * that settles signals itself. */
+static __attribute__((__noinline__)) void arrived(syscall_arg_t n)
+{
+	if (of_the_library(n)) return;
+	switch (n) {
 	case SYS_rt_sigaction: case SYS_rt_sigprocmask: case SYS_rt_sigreturn:
 	case SYS_rt_sigsuspend: case SYS_rt_sigtimedwait:
 #ifdef SYS_rt_sigtimedwait_time64
@@ -2271,13 +2281,33 @@ static __attribute__((__noinline__)) void arrived(syscall_arg_t n)
 	}
 }
 
+static __attribute__((__noinline__))
+syscall_arg_t performed(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
+                        syscall_arg_t a3, syscall_arg_t a4, syscall_arg_t a5,
+                        syscall_arg_t a6);
+
+/* ONCE SOMETHING CAN ARRIVE, A CALL SAYS THAT IT BEGINS AND THAT IT IS OVER: between two calls
+ * the program's own code runs, and a handler may interrupt that (okm_signal.c). Until then a call
+ * is what it was; the one that installs the first handler is over when something can. */
 syscall_arg_t __okm_syscall(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
                             syscall_arg_t a3, syscall_arg_t a4, syscall_arg_t a5,
                             syscall_arg_t a6)
 {
-	(void)a5; (void)a6;
+	int was = 0;
+	if (__builtin_expect(__okm_sig_live, 0)) {
+		was = __okm_sig_entered();
+		arrived(n);
+	}
+	const syscall_arg_t r = performed(n, a1, a2, a3, a4, a5, a6);
+	if (__builtin_expect(__okm_sig_live, 0)) __okm_sig_left(of_the_library(n) ? was : 1);
+	return r;
+}
 
-	if (__builtin_expect(__okm_sig_live, 0)) arrived(n);
+static syscall_arg_t performed(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t a2,
+                               syscall_arg_t a3, syscall_arg_t a4, syscall_arg_t a5,
+                               syscall_arg_t a6)
+{
+	(void)a5; (void)a6;
 
 	switch (n) {
 
