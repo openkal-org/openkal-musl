@@ -10,6 +10,9 @@ Newest first, as the README kept them before it was shortened; the README states
   the operation the handler runs at the next call, as before. [Design notes](design.md#signals).
 - **An image is compiled without a red zone**, the 128 bytes beneath the stack pointer that the convention of x86-64 gives a function which calls
   none: Windows writes there as it interrupts a program. This library states it for itself, and openkal-platform 0.34.11 for the program.
+- **What ended a program on Windows is a signal there is.** `waitpid` took the low seven bits of Windows' own code, 58 for Ctrl-C and 5 for memory a
+  program does not have. They are `SIGINT` and `SIGSEGV` now, an abort is `SIGABRT`, and a program that was ended by its starter ended on the
+  signal that was sent.
 - **What it costs**: 0.6 ns for a call in a program without handlers, 7 ns in one that has one.
 
 ## What 0.32.5 changes
