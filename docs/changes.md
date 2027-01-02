@@ -2,6 +2,14 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.32.7 changes
+
+- **A program on 64-bit ARM is told which instructions it may use** (openkal 0.27.13, `kal_task_instructions`): `getauxval` answers `AT_HWCAP`
+  and `AT_HWCAP2` as Linux states them, on every system. An image was told of none, and a library that chooses among several ways to do a thing
+  by these words took the slowest; on an M1 Pro an image's SHA-256 makes 2,331 MB/s in place of 199. `HWCAP_CPUID` is not stated: to read the
+  processor's registers itself ends a program on another system than Linux. Under a runner of before, as before.
+- **A start asks once whose process it is**, and not at each of the first calls of a program run from a snapshot.
+
 ## What 0.32.6 changes
 
 - **A handler runs in a program that computes and makes no call** (openkal 0.27.12, `kal_task_interrupt`). `SIGINT`, `SIGTERM`, `SIGHUP` and

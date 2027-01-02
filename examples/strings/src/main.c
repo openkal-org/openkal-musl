@@ -5,9 +5,14 @@
  * vectors, and a difference at each position in both directions, since the
  * word comparison must still name the first differing byte and its sign. And
  * the property that makes reading ahead admissible: a string whose terminator
- * is the last byte before an unmapped page is measured without touching it. */
+ * is the last byte before an unmapped page is measured without touching it.
+ *
+ * AND BY WHAT A LIBRARY CHOOSES AMONG SEVERAL WAYS (port/src/okm_auxv.c, 0.32.7): on
+ * 64-bit ARM, each instruction that `getauxval' says the program may use is carried out. */
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/auxv.h>
 #include <sys/mman.h>
 #include <unistd.h>
 #include "../../../tests/mtest_protocol.h"
@@ -28,10 +33,32 @@ static int reference_cmp(const unsigned char* l, const unsigned char* r, size_t 
 	return 0;
 }
 
+static void processor(void)
+{
+#if defined(__aarch64__)
+	const unsigned long has = getauxval(AT_HWCAP), more = getauxval(AT_HWCAP2);
+	printf("instructions: %#lx %#lx\n", has, more);
+	if (!has) { printf("-- the environment does not say which instructions there are --\n"); return; }
+	check((has & 3) == 3 && !(has >> 11 & 1), "the processor: a program is told of its vectors, and not to read the registers itself");
+	unsigned int sum = 0xffffffffu, word = 41;
+	if (has >> 3 & 1) __asm__ volatile(".arch_extension aes\n\taese v0.16b, v1.16b" ::: "v0");
+	if (has >> 4 & 1) __asm__ volatile(".arch_extension aes\n\tpmull v0.1q, v0.1d, v1.1d" ::: "v0");
+	if (has >> 6 & 1) __asm__ volatile(".arch_extension sha2\n\tsha256su0 v0.4s, v1.4s" ::: "v0");
+	if (has >> 7 & 1) __asm__ volatile(".arch_extension crc\n\tcrc32cb %w0, %w0, %w1" : "+r"(sum) : "r"(0x61u));
+	if (has >> 8 & 1) __asm__ volatile(".arch_extension lse\n\tldadd %w1, wzr, [%0]" :: "r"(&word), "r"(1u) : "memory");
+	else word++;
+	check(word == 42 && (!(has >> 7 & 1) || sum != 0xffffffffu), "the processor: what it may use is carried out");
+	check(getauxval(AT_HWCAP) == has && getauxval(AT_HWCAP2) == more, "the processor: the answer is the same each time");
+#endif
+	errno = 0;
+	check(getauxval(0x7fffff) == 0 && errno == ENOENT, "an entry there is none of is said not to be there");
+}
+
 int main(void)
 {
 	/* The mtest protocol where a runner asked for it (tests/mtest_protocol.h). */
 	if (mtp_begin("strings")) return 0;
+	processor();
 	static unsigned char a[512], b[512];
 	long wrong = 0, cases = 0;
 	for (size_t la = 0; la < 16; la++)

@@ -102,7 +102,7 @@ cd "$here"
 # `pthread_getattr_np', with the same line in the log and that name in it. A
 # reader who adds an exclusion to mcpp.toml adds the basename here in the same
 # commit; the compiler below globs the directory, so nothing else will tell them.
-skip='__libc_start_main|atexit|at_quick_exit|pthread_atfork|__init_tls|getenv|gettid|__set_thread_area|__unmapself|clone|pthread_getattr_np|__tls_get_addr|posix_spawn|posix_spawnp|execvp|mmap|syscall_ret|getcwd|fcntl|dl_iterate_phdr|okm_phdr|cache|memcmp|strlen|memcpy|memmove|memset|memchr|strchr|strcmp|clock_gettime|timerfd|eventfd|signalfd|inotify|epoll'
+skip='__libc_start_main|atexit|at_quick_exit|pthread_atfork|__init_tls|getenv|getauxval|gettid|__set_thread_area|__unmapself|clone|pthread_getattr_np|__tls_get_addr|posix_spawn|posix_spawnp|execvp|mmap|syscall_ret|getcwd|fcntl|dl_iterate_phdr|okm_phdr|cache|memcmp|strlen|memcpy|memmove|memset|memchr|strchr|strcmp|clock_gettime|timerfd|eventfd|signalfd|inotify|epoll'
 units=0
 for f in musl/src/*/*.c musl/src/malloc/mallocng/*.c port/src/*.c port/src/mallocng/*.c port/src/*.S; do
     base=$(basename "$f"); base=${base%.*}
@@ -168,9 +168,11 @@ set -e
 # linked ahead of it, as this library's own is in the hosted arrangement).
 # openkal-macos 0.25.13 adds, on 64-bit ARM, what finds the port of a context by its
 # number: a handler interrupts the first one by it (kal_task_interrupt, openkal 0.27.12).
+# openkal-macos 0.25.14 asks for the stack's bounds on x86-64 as well: a report says that a
+# stack is used up.
 # The linker stops naming undefined symbols at twenty unless told otherwise, so
 # it is told.
-expected=$'_NSAddImage\n_NSAddressOfSymbol\n_NSLookupSymbolInImage\n__NSGetArgc\n__NSGetArgv\n__NSGetEnviron\n__dyld_atfork_parent\n__dyld_atfork_prepare\n__dyld_fork_child\n__libc_fork_child\n__libc_fork_parent\n__libc_fork_prepare\n__mach_fork_child\n__malloc_fork_child\n__malloc_fork_parent\n__malloc_fork_prepare\n__pthread_atfork_child\n__pthread_atfork_parent\n__pthread_atfork_prepare\n_clock_gettime_nsec_np\n_pthread_create_from_mach_thread\n_pthread_set_qos_class_self_np\n_pthread_threadid_np'
+expected=$'_NSAddImage\n_NSAddressOfSymbol\n_NSLookupSymbolInImage\n__NSGetArgc\n__NSGetArgv\n__NSGetEnviron\n__dyld_atfork_parent\n__dyld_atfork_prepare\n__dyld_fork_child\n__libc_fork_child\n__libc_fork_parent\n__libc_fork_prepare\n__mach_fork_child\n__malloc_fork_child\n__malloc_fork_parent\n__malloc_fork_prepare\n__pthread_atfork_child\n__pthread_atfork_parent\n__pthread_atfork_prepare\n__pthread_self\n_clock_gettime_nsec_np\n_pthread_create_from_mach_thread\n_pthread_get_stackaddr_np\n_pthread_get_stacksize_np\n_pthread_set_qos_class_self_np\n_pthread_threadid_np'
 if [ "${triple%%-*}" = arm64 ]; then
     expected=$'_NSAddImage\n_NSAddressOfSymbol\n_NSLookupSymbolInImage\n__NSGetArgc\n__NSGetArgv\n__NSGetEnviron\n__dyld_atfork_parent\n__dyld_atfork_prepare\n__dyld_fork_child\n__libc_fork_child\n__libc_fork_parent\n__libc_fork_prepare\n__mach_fork_child\n__malloc_fork_child\n__malloc_fork_parent\n__malloc_fork_prepare\n__pthread_atfork_child\n__pthread_atfork_parent\n__pthread_atfork_prepare\n__pthread_self\n_clock_gettime_nsec_np\n_mach_port_deallocate\n_mach_task_self_\n_mach_thread_self\n_pthread_create_from_mach_thread\n_pthread_get_stackaddr_np\n_pthread_get_stacksize_np\n_pthread_set_qos_class_self_np\n_pthread_threadid_np\n_task_threads\n_thread_info\n_vm_deallocate'
 fi

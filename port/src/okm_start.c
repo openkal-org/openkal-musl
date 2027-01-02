@@ -51,7 +51,7 @@ int __okm_lent(void)
 	signed char k = known;
 	if (k == 0) {
 		k = !okm_sealing() && (kal_props(KAL_IFACE_PROCESS) & KAL_PROCESS_PROP_LENT) != 0 ? 1 : -1;
-		if (!okm_sealing()) known = k;
+		known = k;    /* a snapshot is a program's, which nobody lent */
 	}
 	return k > 0;
 }
