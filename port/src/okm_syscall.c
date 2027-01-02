@@ -1148,7 +1148,7 @@ static void okm_time_out(void* p, int wide, kal_duration ns)
  * recovery. */
 /* `ended' and `status' are set once the end has been observed, which may be before `wait'
  * collects it: what a program that waits on SIGCHLD is told (okm_signal.c). */
-static struct { int used; int pid; struct kal_process h; struct kal_job job; int has_job; int ended; int status; } g_child[OKM_MAX_CHILD];
+static struct { int used; int pid; struct kal_process h; struct kal_job job; int has_job; int ended; int status; int asked; } g_child[OKM_MAX_CHILD];
 static volatile kal_u32 g_reap_lock;
 static int g_next_pid = 1000;
 
@@ -1244,6 +1244,7 @@ int __okm_child_reserve(int* pid_out)
 		g_child[i].job = (struct kal_job){ 0 };
 		g_child[i].has_job = 0;
 		g_child[i].ended = 0;
+		g_child[i].asked = 0;
 		if (pid_out) *pid_out = g_child[i].pid;
 		return i;
 	}
@@ -1412,11 +1413,28 @@ static syscall_arg_t do_getrusage(int who, void* ru)
 	return 0;
 }
 
+/* THE SIGNAL A PROGRAM ENDED ON, for who waits for it. openkal says that something ended it and hands on the number its system has
+ * for that: a system with signals has one of them. Windows has codes of its own, of which these are told apart; an end that is
+ * nobody's fault is that of the signal this program sent, where it sent one. Until 0.32.6 the low seven bits of such a code were
+ * taken for a signal, which was none (58 for Ctrl-C). */
+static int signal_of(int st, int asked)
+{
+	if (st > 0 && st < _NSIG) return st;
+	switch ((unsigned)st & 0x7fffffffu) {
+	case 0x40000005u: case 0x40000006u: case 0x400000FDu: return SIGSEGV;    /* an access, a page that cannot be had, the stack's end */
+	case 0x4000001Du: case 0x40000096u: return SIGILL;
+	case 0x4000008Eu: case 0x40000094u: return SIGFPE;                       /* a division by zero */
+	case 0x40000409u: return SIGABRT;
+	case 0x4000013Au: return asked ? asked : SIGINT;                         /* as it was asked to, which Ctrl-C does */
+	default: return asked ? asked : SIGKILL;
+	}
+}
+
 static void child_record(int k, struct kal_process h, int st, int terminated)
 {
 	okm_mutex_lock(&g_reap_lock, OKM_STAT_FUTEX_WAITS);
 	if (g_child[k].used && g_child[k].h.h == h.h && !g_child[k].ended) {
-		g_child[k].status = terminated ? (st & 0x7f) : ((st & 0xff) << 8);
+		g_child[k].status = terminated ? signal_of(st, g_child[k].asked) : ((st & 0xff) << 8);
 		g_child[k].ended = 1;
 		__okm_sig_child_ended(g_child[k].pid, g_child[k].status);
 	}
@@ -3349,6 +3367,7 @@ static syscall_arg_t performed(syscall_arg_t n, syscall_arg_t a1, syscall_arg_t 
 			 * `kill' whose whole purpose is to change nothing --- the test that
 			 * a program is still there --- killed it. */
 			if (sig == 0) return 0;
+			g_child[i].asked = sig;
 			const int e = okm_process_terminate(g_child[i].h);
 			return e == kal_ok ? 0 : -okm_errno(e);
 		}

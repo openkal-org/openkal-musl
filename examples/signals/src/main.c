@@ -9,7 +9,11 @@
  * `kill' to the identifier `getpid' answers. They are SIGTERM's and SIGHUP's:
  * a shell without job control starts a background job, as a test runner may
  * start this one, with SIGINT ignored, and a request that is ignored at the
- * start stays undelivered. */
+ * start stays undelivered.
+ *
+ * Where there is no shell (an image on Windows), a copy of this program is the
+ * child that waits and ends, and a request goes from this program to a copy it started,
+ * which is what such a system has: `requests' is left out there, and says so. */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -88,6 +92,18 @@ static void pause_ms(int ms)
 	}
 }
 
+/* A function that calls none and keeps what it computes with in memory: beneath the stack pointer, where the convention of x86-64 lets it. */
+__attribute__((noinline)) static unsigned long kept_in_memory(unsigned long from)
+{
+	volatile unsigned long at[12];
+	unsigned long lost = 0;
+	for (unsigned long round = from; round < from + 20000; round++) {
+		for (unsigned i = 0; i < 12; i++) at[i] = round * 31 + i;
+		for (unsigned i = 0; i < 12; i++) lost += at[i] != round * 31 + i;
+	}
+	return lost;
+}
+
 static volatile sig_atomic_t g_count, g_signal, g_code, g_blocked_inside, g_self_blocked;
 static pthread_t g_where;
 
@@ -114,15 +130,26 @@ static int set(int sig, void (*handler)(int), int flags)
 	return sigaction(sig, &a, 0);
 }
 
-/* A shell that runs `command', `ms' from now. */
+static const char* g_self;
+static int g_shell;
+
+/* A shell that runs `command', `ms' from now; where there is none, a copy of this program that ends then, as `command' says. */
 static pid_t later(int ms, const char* command)
 {
 	static char line[256];
+	if (!g_shell) {
+		snprintf(line, sizeof line, "--after=%d,%d", ms, strncmp(command, "exit ", 5) ? 0 : atoi(command + 5));
+		char* argv[] = { (char*)g_self, line, 0 };
+		pid_t child = -1;
+		const int e = posix_spawn(&child, g_self, 0, 0, argv, environ);
+		if (e) { printf("FAIL: cannot start a copy of this program: %s\n", strerror(e)); failures++; exit(1); }
+		return child;
+	}
 	snprintf(line, sizeof line, "sleep %d.%03d; %s", ms / 1000, ms % 1000, command);
 	char* argv[] = { (char*)"sh", (char*)"-c", line, 0 };
 	pid_t child = -1;
 	const int e = posix_spawn(&child, "/bin/sh", 0, 0, argv, environ);
-	if (e) { printf("FAIL: cannot start /bin/sh: %s\n", strerror(e)); failures++; return -1; }
+	if (e) { printf("FAIL: cannot start /bin/sh: %s\n", strerror(e)); failures++; exit(1); }    /* what follows waits for it */
 	return child;
 }
 
@@ -504,6 +531,9 @@ static void requests(void)
 /* The modes a copy of this program is started with. */
 static int mode(const char* what)
 {
+	int ms, status;
+	if (sscanf(what, "--after=%d,%d", &ms, &status) == 2) { pause_ms(ms); return status; }
+	if (!strcmp(what, "--fault")) { *(volatile int*)8 = 1; return 9; }
 	if (!strcmp(what, "--default")) {
 		/* Taken over and given back: nothing handles it, and nothing is called that would
 		 * notice it. */
@@ -595,6 +625,17 @@ static int mode(const char* what)
 		setitimer(ITIMER_REAL, &none, 0);
 		return g_count >= 100 ? 5 : 6;
 	}
+	if (!strcmp(what, "--request-in-memory")) {
+		set(SIGALRM, count, 0);
+		const struct itimerval often = { { 0, 1000 }, { 0, 1000 } }, none = { { 0, 0 }, { 0, 0 } };
+		if (write(1, "ready\n", 6) != 6) return 2;
+		setitimer(ITIMER_REAL, &often, 0);
+		const double start = now();
+		unsigned long lost = 0;
+		for (unsigned long from = 0; g_count < 300 && now() - start < 10; from += 20000) lost += kept_in_memory(from);
+		setitimer(ITIMER_REAL, &none, 0);
+		return lost ? 8 : g_count >= 300 ? 5 : 6;
+	}
 	if (!strcmp(what, "--alarm-computing")) {
 		if (write(1, "ready\n", 6) != 6) return 2;
 		alarm(1);
@@ -638,7 +679,11 @@ static int ended(const char* self, const char* what, const char* name)
 	if (name && read(out[0], said, sizeof said) > 0) {
 		char command[64];
 		snprintf(command, sizeof command, "kill -%s %d", name, (int)child);
-		reap(later(100, command));
+		if (g_shell) reap(later(100, command));
+		else {
+			pause_ms(100);
+			if (kill(child, strcmp(name, "HUP") ? SIGTERM : SIGHUP)) { printf("FAIL: kill: %s\n", strerror(errno)); failures++; }
+		}
 	}
 	int status = -1;
 	if (waitpid(child, &status, 0) != child) status = -1;
@@ -653,8 +698,18 @@ static void endings(const char* self)
 		printf("skip: this program cannot start a copy of itself\n");
 		return;
 	}
-	check(WIFSIGNALED(s) && WTERMSIG(s) == SIGTERM,
+	check(WIFSIGNALED(s) ? WTERMSIG(s) == SIGTERM : OURS && WEXITSTATUS(s) == 128 + SIGTERM,
 	      "a request nothing handles ends a program that computes, as it would have");
+	/* What ended a program is a signal there is, whatever number its system has for that. */
+	s = ended(self, "--fault", 0);
+	check(WIFSIGNALED(s) && (WTERMSIG(s) == SIGSEGV || WTERMSIG(s) == SIGBUS), "one that reaches for memory it does not have ends on SIGSEGV");
+	if (!(WIFSIGNALED(s) && WTERMSIG(s) == SIGSEGV)) printf("(its status is %#x)\n", s);
+	const pid_t held = later(5000, "true");
+	kill(held, SIGKILL);
+	s = -1;
+	waitpid(held, &s, 0);
+	check(WIFSIGNALED(s) && (WTERMSIG(s) == SIGKILL || (OURS && WTERMSIG(s) == SIGTERM)), "and one that is ended by its starter on the signal that was sent");
+	if (!(WIFSIGNALED(s) && WTERMSIG(s) == SIGKILL)) printf("(its status is %#x)\n", s);
 	s = ended(self, "--ignored", "TERM");
 	check(WIFEXITED(s) && WEXITSTATUS(s) == 7, "one that is ignored ends nothing");
 	s = ended(self, "--hangup-only", "HUP");
@@ -669,6 +724,8 @@ static void endings(const char* self)
 	check(WIFEXITED(s) && WEXITSTATUS(s) == 5, "one that is held back interrupts nothing, and comes as it is let");
 	s = ended(self, "--request-calling", 0);
 	check(WIFEXITED(s) && WEXITSTATUS(s) == 5, "a program that calls and allocates is interrupted hundreds of times and goes on");
+	s = ended(self, "--request-in-memory", 0);
+	check(WIFEXITED(s) && WEXITSTATUS(s) == 5, "what a function that calls none keeps in memory is there after it was interrupted");
 	s = ended(self, "--pipe", 0);
 	check(WIFSIGNALED(s) ? WTERMSIG(s) == SIGPIPE : WEXITSTATUS(s) == 128 + SIGPIPE,
 	      "with SIGPIPE at its default a write nobody reads ends the program");
@@ -757,7 +814,7 @@ static void alarms(const char* self)
 		if (copy == 0) _exit(alarm(0) == 0 ? 0 : 1);
 		int status = -1;
 		if (copy > 0) waitpid(copy, &status, 0);
-		check(copy > 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0 && alarm(0) > 0,
+		check((copy > 0 ? WIFEXITED(status) && WEXITSTATUS(status) == 0 : OURS && errno == ENOSYS) && alarm(0) > 0,
 		      "a copy of the program has no alarm, and the program keeps its own");
 	}
 
@@ -797,8 +854,10 @@ static void modes(void)
 	close(fd);
 	struct stat s;
 	umask(0);
-	check(stat(name, &s) == 0 && chmod(name, s.st_mode | 0111) == 0 && stat(name, &s) == 0 && (s.st_mode & 0111),
-	      "adding execute to what stat reports makes it executable (chmod +x)");
+	errno = 0;
+	const int executable = stat(name, &s) == 0 && chmod(name, s.st_mode | 0111) == 0 && stat(name, &s) == 0 && (s.st_mode & 0111);
+	check(executable || (OURS && errno == ENOSYS),
+	      "adding execute to what stat reports makes it executable (chmod +x), or ENOSYS where a file has no such bit");
 	unlink(name);
 }
 
@@ -845,9 +904,10 @@ static void starting(void)
 		posix_spawnattr_setsigdefault(&a, &empty);
 		posix_spawnattr_setpgroup(&a, 0);
 		char* argv[] = { (char*)"sh", (char*)"-c", (char*)"exit 6", 0 };
+		char* alone[] = { (char*)g_self, (char*)"--after=0,6", 0 };
 		pid_t c = -1;
 		int status = 0;
-		const int e = posix_spawn(&c, "/bin/sh", 0, &a, argv, environ);
+		const int e = posix_spawn(&c, g_shell ? "/bin/sh" : g_self, 0, &a, g_shell ? argv : alone, environ);
 		if (!e) waitpid(c, &status, 0);
 		check(!e && WIFEXITED(status) && WEXITSTATUS(status) == 6, attributes[i].what);
 		posix_spawnattr_destroy(&a);
@@ -889,7 +949,7 @@ static void starting(void)
 	/* A copy starts with nothing pending and its own requests. */
 	set(SIGTERM, count, 0);
 	g_count = 0;
-	const pid_t second = fork();
+	const pid_t second = g_shell ? fork() : -1;    /* who would send it one is a shell */
 	if (second == 0) {
 		g_count = 0;
 		reap(request("TERM", 100));
@@ -903,7 +963,7 @@ static void starting(void)
 
 	/* `execve' waits for the program it became, and passes a request on to it. */
 	signal(SIGTERM, SIG_DFL);
-	const pid_t third = fork();
+	const pid_t third = g_shell ? fork() : -1;
 	if (third == 0) {
 		set(SIGTERM, count, 0);
 		execl("/bin/sh", "sh", "-c", "exec sleep 5", (char*)0);
@@ -930,6 +990,8 @@ int main(int argc, char** argv)
 	if (mtp_begin("signals")) return 0;
 	setbuf(stdout, NULL);
 	printf("-- openkal-musl signals --\n");
+	g_self = argv[0];
+	g_shell = !getenv("SIGNALS_WITHOUT_A_SHELL") && access("/bin/sh", X_OK) == 0;
 
 	/* Before anything is installed: a copy starts with nothing taken over. */
 	clock_untouched("a program with no alarm and no handler reads no clock at its calls");
@@ -942,7 +1004,8 @@ int main(int argc, char** argv)
 	alarms(argv[0]);
 	clock_untouched("nor one whose alarm is over");
 	endings(argv[0]);
-	requests();
+	if (g_shell) requests();
+	else printf("skip: there is no shell here to send this program a request\n");
 	starting();
 
 	printf("-- failures: %d --\n", failures);

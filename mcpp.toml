@@ -1004,8 +1004,13 @@ include_dirs = ["musl-generated/aarch64-freebsd", "musl/arch/aarch64", "musl/arc
 # triples on either architecture (measured with clang 23, `-dM -E`). The
 # calling convention, the data model and every other type are the
 # architecture's, as SPEC 12.2 fixes them.
+#
+# NOTHING OF THE LIBRARY LIES BENEATH THE STACK POINTER (0.32.6). A handler interrupts a program that computes, in this
+# library's own loops too, and Windows writes there as it has a context run a function. A function that calls none would
+# keep what it computes with in those 128 bytes. openkal-platform compiles the program so, from 0.34.11 on.
 [target.'cfg(all(arch = "x86_64", os = "openkal"))'.build]
 include_dirs = ["musl-generated/x86_64-openkal", "musl/arch/x86_64", "musl/arch/generic"]
+cflags       = ["-mno-red-zone"]
 
 [target.'cfg(all(arch = "aarch64", os = "openkal"))'.build]
 include_dirs = ["musl-generated/aarch64-openkal", "musl/arch/aarch64", "musl/arch/generic"]

@@ -40,3 +40,8 @@ defines = ["COUNTS_CLOCK=1"]
 [target.'cfg(os = "openkal")'.layers]
 compiler-runtime = false
 "c++-abi"        = false
+
+# An image that is interrupted keeps nothing beneath the stack pointer, where Windows writes as it interrupts a
+# context (openkal-image docs/design.md). openkal-platform states it from 0.34.11 on, and this program until it is built with that.
+[target.'cfg(all(arch = "x86_64", os = "openkal"))'.build]
+cflags = ["-mno-red-zone"]
